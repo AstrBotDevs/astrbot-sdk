@@ -4,10 +4,14 @@ import asyncio
 import base64
 import math
 import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from datetime import timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from ..assets import AssetRef
+from ..errors import InvalidRequest
 from ..message_components import (
     MediaSegment,
     Node,
@@ -41,6 +45,8 @@ class AssetService:
         *,
         filename: str | None = None,
         media_type: str | None = None,
+        lifetime: Literal["persistent", "event", "temporary"]
+        | timedelta = "persistent",
     ) -> AssetRef:
         """Upload a local blob into the Host asset store.
 
@@ -51,33 +57,55 @@ class AssetService:
             source: Local file or in-memory bytes.
             filename: Optional display filename.
             media_type: Optional MIME type.
+            lifetime: Keep until released, for the current event, for one hour
+                ("temporary"), or for a positive duration.
 
         Returns:
             Reference to the stored asset.
+
+        Raises:
+            InvalidRequest: The lifetime is invalid or the event is unavailable.
         """
+        scope: dict[str, str | float] = {}
+        if lifetime == "event":
+            event = self._ctx._ambient_event()
+            if event is None or not event._source_token:
+                raise InvalidRequest("event lifetime requires an active Host event")
+            scope["source_token"] = event._source_token
+        elif lifetime == "temporary":
+            scope["ttl_seconds"] = 3600.0
+        elif isinstance(lifetime, timedelta):
+            seconds = lifetime.total_seconds()
+            if not math.isfinite(seconds) or seconds <= 0:
+                raise InvalidRequest("asset lifetime must be positive and finite")
+            scope["ttl_seconds"] = seconds
+        elif lifetime != "persistent":
+            raise InvalidRequest("unknown asset lifetime")
+
         if isinstance(source, Path):
             data = await asyncio.to_thread(source.read_bytes)
             filename = filename or source.name
         else:
             data = bytes(source)
 
+        metadata = {
+            "filename": filename,
+            "media_type": media_type,
+            "size": len(data),
+            **scope,
+        }
         if len(data) <= _CHUNK_BYTES:
             result = await self._ctx._invoke_capability(
                 _ASSETS_CAPABILITY,
-                "upload",
-                {
-                    "filename": filename,
-                    "media_type": media_type,
-                    "size": len(data),
-                    "data": base64.b64encode(data).decode("ascii"),
-                },
+                "upload_scoped" if scope else "upload",
+                {**metadata, "data": base64.b64encode(data).decode("ascii")},
             )
             return result["asset"]
 
         begin = await self._ctx._invoke_capability(
             _ASSETS_CAPABILITY,
-            "upload_begin",
-            {"filename": filename, "media_type": media_type, "size": len(data)},
+            "upload_begin_scoped" if scope else "upload_begin",
+            metadata,
         )
         upload_id = str(begin["upload_id"])
         try:
@@ -92,19 +120,61 @@ class AssetService:
                         "data": base64.b64encode(chunk).decode("ascii"),
                     },
                 )
-        except Exception:
-            await self._ctx._invoke_capability(
+            commit = await self._ctx._invoke_capability(
                 _ASSETS_CAPABILITY,
-                "upload_abort",
+                "upload_commit",
                 {"upload_id": upload_id},
             )
+            return commit["asset"]
+        except BaseException:
+            with suppress(Exception, asyncio.CancelledError):
+                await self._ctx._invoke_capability(
+                    _ASSETS_CAPABILITY, "upload_abort", {"upload_id": upload_id}
+                )
             raise
-        commit = await self._ctx._invoke_capability(
-            _ASSETS_CAPABILITY,
-            "upload_commit",
-            {"upload_id": upload_id},
+
+    async def release(self, asset: AssetRef) -> None:
+        """Release an asset, allowing a pending event reply to finish first.
+
+        Args:
+            asset: Reference no longer needed by the plugin.
+        """
+        payload = {"asset_id": asset.id}
+        event = self._ctx._ambient_event()
+        if event is not None and event._source_token:
+            payload["source_token"] = event._source_token
+        await self._ctx._invoke_capability(_ASSETS_CAPABILITY, "release", payload)
+
+    @asynccontextmanager
+    async def temporary(
+        self,
+        source: Path | bytes,
+        *,
+        filename: str | None = None,
+        media_type: str | None = None,
+    ) -> AsyncIterator[AssetRef]:
+        """Upload for one hour at most and release when the block exits.
+
+        Args:
+            source: Local file or in-memory bytes.
+            filename: Optional display filename.
+            media_type: Optional MIME type.
+
+        Yields:
+            A temporary reference for use inside the block.
+        """
+        asset = await self.upload(
+            source, filename=filename, media_type=media_type, lifetime="temporary"
         )
-        return commit["asset"]
+        try:
+            yield asset
+        except BaseException:
+            # A disconnected Host must not hide the original error or cancellation.
+            with suppress(Exception, asyncio.CancelledError):
+                await self.release(asset)
+            raise
+        else:
+            await self.release(asset)
 
     async def download(self, asset: AssetRef) -> Path:
         """Download an asset into a Runner-local file.
@@ -113,7 +183,10 @@ class AssetService:
             asset: Asset reference to fetch.
 
         Returns:
-            Path of the downloaded local file.
+            Path of the downloaded local file. The caller owns its cleanup.
+
+        Raises:
+            InvalidRequest: The Host returned malformed or incomplete data.
         """
         stat = await self._ctx._invoke_capability(
             _ASSETS_CAPABILITY,
@@ -123,22 +196,34 @@ class AssetService:
         size = int(stat.get("size", 0))
         filename = stat.get("filename") or asset.filename or "asset"
         offset = 0
-        with tempfile.NamedTemporaryFile(
+        handle = tempfile.NamedTemporaryFile(
             mode="wb",
             prefix=f"{asset.id}_",
             suffix=f"_{filename}",
             delete=False,
-        ) as handle:
-            target = Path(handle.name)
-            while offset < size:
-                length = min(_CHUNK_BYTES, size - offset)
-                result = await self._ctx._invoke_capability(
-                    _ASSETS_CAPABILITY,
-                    "read",
-                    {"asset_id": asset.id, "offset": offset, "length": length},
-                )
-                handle.write(base64.b64decode(result["data"]))
-                offset += length
+        )
+        target = Path(handle.name)
+        try:
+            with handle:
+                while offset < size:
+                    length = min(_CHUNK_BYTES, size - offset)
+                    result = await self._ctx._invoke_capability(
+                        _ASSETS_CAPABILITY,
+                        "read",
+                        {"asset_id": asset.id, "offset": offset, "length": length},
+                    )
+                    try:
+                        chunk = base64.b64decode(result["data"], validate=True)
+                    except (TypeError, ValueError) as exc:
+                        raise InvalidRequest("invalid base64 asset chunk") from exc
+                    if len(chunk) != length:
+                        raise InvalidRequest("unexpected asset chunk length")
+                    handle.write(chunk)
+                    offset += length
+        except BaseException:
+            with suppress(OSError, asyncio.CancelledError):
+                await asyncio.to_thread(target.unlink, missing_ok=True)
+            raise
         return target
 
 

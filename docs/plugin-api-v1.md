@@ -563,6 +563,28 @@ Image.from_bytes(data, media_type="image/png")
 
 这里的“原始消息段”指 AstrBot 适配器解析后的消息链，不是平台 SDK 的 raw event、message 或 client。
 
+### 资产生命周期
+
+只在当前事件中回复一张图，可以让 Host 在事件结束后回收：
+
+```python
+ref = await self.ctx.assets.upload(path, lifetime="event")
+yield event.reply(Image(source=ref))
+```
+
+没有活动的 Host 事件时（例如定时任务），`"event"` 会抛出 `InvalidRequest`。若只用一次，可在代码块内完成发送：
+
+```python
+async with self.ctx.assets.temporary(path, media_type="image/png") as ref:
+    await self.ctx.messages.send(umo, Image(source=ref))
+```
+
+退出代码块时 SDK 会请求释放，即使发生异常或任务取消。文件另有一小时的有效期，适用于 Runner 意外退出的情况。主动发送应在块内 `await` 完成；消息处理器也可以在块内 `yield event.reply(...)` 或 `return event.reply(...)`，Host 会保护当前事件尚未处理的回复。不要把引用带出块交给后台任务，或在退出后才开始发送。
+
+需要跨事件使用时，可指定 `lifetime=timedelta(minutes=15)`（从 `datetime` 导入），或用 `lifetime="temporary"` 保存一小时。省略 `lifetime` 或使用 `"persistent"` 则持久保存，和消息段自动上传的默认行为一致。
+
+不再需要时，可用 `await self.ctx.assets.release(ref)` 释放新版 Host 为当前插件创建的资产引用。旧版 Host 写入的资产没有所有者记录，插件无法主动删除。已交付给 Agent 或写入对话历史的附件由 Core 留存，不受 `release()` 影响。`download()` 返回的 Runner 本地文件仍由调用方自行删除。
+
 ## Handler Result 与 Yield
 
 Result 是不可变 DTO，传播行为使用显式枚举：

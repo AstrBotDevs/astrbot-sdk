@@ -84,27 +84,33 @@ capability `assets.transfer`，默认授予、插件命名空间隔离、带大�
 ### 上传（Runner → Host）
 
 ```text
-assets.upload_begin   {filename, media_type, size}      -> {upload_id}
-assets.upload_chunk   {upload_id, seq, data_base64} × N  -> {}
-assets.upload_commit  {upload_id}                        -> AssetRef
-assets.upload_abort   {upload_id}                        -> {}
+upload               {filename, media_type, size, data}         -> {asset}
+upload_scoped        {filename, media_type, size, data, ...scope} -> {asset}
+upload_begin         {filename, media_type, size}               -> {upload_id}
+upload_begin_scoped  {filename, media_type, size, ...scope}     -> {upload_id}
+upload_chunk         {upload_id, seq, data} × N                 -> {}
+upload_commit        {upload_id}                                -> {asset}
+upload_abort         {upload_id}                                -> {}
+release              {asset_id, source_token?}                  -> {}
 ```
 
 - 单片 ≤ 256 KiB（base64 前）。帧大小恒定有界。
 - 每片一个 request/response，天然背压，stdio 与 WebSocket 语义一致。
-- 总大小 ≤ 256 KiB 时 SDK 自动改用单次 `assets.upload`（内联 base64），
-  插件无感知。
-- 未完成（未 commit）的上传由 Host 定期清理。
+- `data` 为 base64 字符串。总大小 ≤ 256 KiB 时使用单次上传。
+- 持久化上传仍使用 `upload` / `upload_begin`。其他生命周期使用对应的
+  `_scoped` 操作，在同一层添加 `source_token`（当前事件）或 `ttl_seconds`
+  （有限正浮点秒数）。旧 Host 不支持时直接报错，不回退为持久化上传。
+- 分片传输或提交失败、任务取消时，SDK 会尝试 `upload_abort`。
 
 ### 下载（Host → Runner，拉模式）
 
 ```text
-assets.stat  {asset_id}                  -> {size, media_type, filename}
-assets.read  {asset_id, offset, length}  -> {data_base64}
+stat  {asset_id}                  -> {size, media_type, filename}
+read  {asset_id, offset, length}  -> {data}
 ```
 
 `download()` 在 Runner 侧按片拉取、流式写入临时文件，返回 `Path`。
-拉模式不需要在协议里引入推式流。
+失败或取消时 SDK 删除临时文件，成功后由调用方清理。
 
 ### 生命周期
 
@@ -112,7 +118,10 @@ assets.read  {asset_id, offset, length}  -> {data_base64}
   `CAPABILITY_DENIED`。
 - 每插件配额（总字节数 + 单文件上限）由 Host 配置，超限返回
   `RATE_LIMITED`。
-- v1 不做自动 GC；持久化语义（消息引用计数、TTL）后续阶段定义。
+- `"persistent"` 为默认值。`"event"` 绑定当前事件；`"temporary"` 表示
+  3600 秒；`timedelta` 指定其他正时长。详见[使用示例](plugin-api-v1.md#资产生命周期)。
+- `release` 会带上可用的当前事件令牌，允许 Host 延后清理待发送的回复。
+  释放后插件不应继续使用该引用。
 
 ## 线上格式
 

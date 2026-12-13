@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import sys
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 import yaml
@@ -12,6 +15,7 @@ import yaml
 from astrbot_sdk.assets import AssetRef
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
 from astrbot_sdk.context import PluginContext, PluginInfo, RuntimeMode
+from astrbot_sdk.errors import InvalidRequest
 from astrbot_sdk.events import UMO, MessageEvent, MessageRef, MessageType, Sender
 from astrbot_sdk.message_components import (
     Face,
@@ -114,13 +118,19 @@ async def test_upload_inline_for_small_payload() -> None:
 
 
 @pytest.mark.asyncio
-async def test_upload_chunked_for_large_payload() -> None:
+@pytest.mark.parametrize(
+    ("lifetime", "begin"),
+    [("persistent", "upload_begin"), (timedelta(seconds=1.5), "upload_begin_scoped")],
+)
+async def test_upload_chunked_for_large_payload(lifetime, begin) -> None:
     ops: list[str] = []
     received = bytearray()
 
     async def invoker(capability: str, operation: str, payload: dict[str, Any]):
         ops.append(operation)
-        if operation == "upload_begin":
+        if operation == begin:
+            if lifetime != "persistent":
+                assert payload["ttl_seconds"] == 1.5
             return {"upload_id": "up_1"}
         if operation == "upload_chunk":
             received.extend(base64.b64decode(payload["data"]))
@@ -131,10 +141,10 @@ async def test_upload_chunked_for_large_payload() -> None:
 
     assets = make_assets(invoker=invoker)
     data = bytes(range(256)) * 3000  # ~750 KiB, forces three chunks
-    ref = await assets.upload(data, media_type="application/octet-stream")
+    ref = await assets.upload(data, lifetime=lifetime)
     assert ref.id == "ast_9"
     assert ops == [
-        "upload_begin",
+        begin,
         "upload_chunk",
         "upload_chunk",
         "upload_chunk",
@@ -144,21 +154,59 @@ async def test_upload_chunked_for_large_payload() -> None:
 
 
 @pytest.mark.asyncio
-async def test_upload_aborts_after_chunk_failure() -> None:
+async def test_event_asset_uses_current_host_token() -> None:
+    host = AsyncMock(return_value={"asset": AssetRef("ast_1")})
+    assets = make_assets(invoker=host)
+    for lifetime in ("event", timedelta(0), timedelta(seconds=-1)):
+        with pytest.raises(InvalidRequest):
+            await assets.upload(b"data", lifetime=lifetime)
+    host.assert_not_awaited()
+    token = assets._ctx._bind_ambient_event(replace(make_event(), _source_token="t"))
+    try:
+        ref = await assets.upload(b"data", lifetime="event")
+        assert host.await_args.args[1] == "upload_scoped"
+        assert host.await_args.args[2]["source_token"] == "t"
+        await assets.release(ref)
+        host.assert_awaited_with(
+            "assets.transfer", "release", {"asset_id": ref.id, "source_token": "t"}
+        )
+    finally:
+        assets._ctx._reset_ambient_event(token)
+
+
+@pytest.mark.asyncio
+async def test_temporary_releases_without_masking_cancellation() -> None:
+    ref = AssetRef("ast_1")
+    host = AsyncMock(side_effect=[{"asset": ref}, RuntimeError("release failed")])
+    with pytest.raises(asyncio.CancelledError):
+        async with make_assets(invoker=host).temporary(b"data"):
+            assert host.await_args.args[2]["ttl_seconds"] == 3600
+            raise asyncio.CancelledError
+    host.assert_awaited_with("assets.transfer", "release", {"asset_id": ref.id})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stage", "failure"),
+    [("upload_chunk", RuntimeError), ("upload_commit", asyncio.CancelledError)],
+)
+async def test_upload_aborts_on_failure(stage, failure) -> None:
     ops: list[str] = []
 
     async def invoker(capability: str, operation: str, payload: dict[str, Any]):
         ops.append(operation)
         if operation == "upload_begin":
             return {"upload_id": "up_1"}
-        if operation == "upload_chunk":
-            raise RuntimeError("boom")
+        if operation == stage:
+            raise failure("boom")
+        if operation == "upload_abort":
+            raise RuntimeError("abort failed")
         return {}
 
     assets = make_assets(invoker=invoker)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(failure, match="boom"):
         await assets.upload(b"x" * (300 * 1024))
-    assert ops == ["upload_begin", "upload_chunk", "upload_abort"]
+    assert ops[-2:] == [stage, "upload_abort"]
 
 
 @pytest.mark.asyncio
@@ -177,6 +225,25 @@ async def test_download_downloads_in_chunks(tmp_path: Path) -> None:
     path = await assets.download(AssetRef(id="ast_1"))
     assert path.read_bytes() == payload
     path.unlink()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("read_result", "error"),
+    [
+        (RuntimeError("read failed"), RuntimeError),
+        ({"data": "YQ=="}, InvalidRequest),  # One byte instead of two.
+        ({"data": "YWI=!"}, InvalidRequest),  # Trailing garbage after valid data.
+    ],
+)
+async def test_failed_download_removes_partial_file(
+    tmp_path, monkeypatch, read_result, error
+) -> None:
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    host = AsyncMock(side_effect=[{"size": 2}, read_result])
+    with pytest.raises(error):
+        await make_assets(invoker=host).download(AssetRef("ast_1"))
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.asyncio

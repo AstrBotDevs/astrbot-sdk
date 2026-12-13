@@ -72,7 +72,7 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | `ctx.capabilities` | 当前插件最近一次同步的 capability 授权 |
 | `ctx.storage.data_dir` | Runner 本地的插件专属持久化目录 |
 | `ctx.storage.get/set/delete` | Host 保存的插件专属 KV |
-| `ctx.assets.upload/download` | Runner 与 Host 之间传输消息附件 |
+| `ctx.assets.upload/download/temporary/release` | 在 Runner 与 Host 之间传输附件，指定保存时间或主动释放 |
 | `lifecycle.*` | 当前插件的加载、配置更新和卸载 |
 | `on.command` | 处理用户明确调用的插件命令 |
 | `event.reply` | 为当前消息事件构造回复 Result |
@@ -231,12 +231,24 @@ class AssetService:
         *,
         filename: str | None = None,
         media_type: str | None = None,
+        lifetime: Literal["persistent", "event", "temporary"] | timedelta = "persistent",
     ) -> AssetRef: ...
 
     async def download(self, asset: AssetRef) -> Path: ...
+    async def release(self, asset: AssetRef) -> None: ...
+
+    def temporary(
+        self,
+        source: Path | bytes,
+        *,
+        filename: str | None = None,
+        media_type: str | None = None,
+    ) -> AsyncContextManager[AssetRef]: ...
 ```
 
-`AssetRef` 可以通过 stdio 或 WebSocket 传输。消息段通过本地文件或 bytes 构造时，SDK 在序列化 Result 或主动消息时自动上传；协议中只传 `AssetRef`，不传 Runner 本地路径。显式 `upload()` 用于复用或持久化资产引用。
+`AssetRef` 可以通过 stdio 或 WebSocket 传输。SDK 在序列化 Result 或主动消息时自动上传本地文件和 bytes，默认持久保存；协议中只传 `AssetRef`，不传 Runner 本地路径。
+
+`upload()` 默认持久保存，需提前释放时调用 `await ctx.assets.release(ref)`。指定 `lifetime="event"` 仅用于当前事件，`"temporary"` 保存一小时，正值 `datetime.timedelta` 可指定其他时长。`async with ctx.assets.temporary(...)` 使用一小时的有效期，并在退出时主动释放。详见[资产使用示例](plugin-api-v1.md#资产生命周期)。
 
 ### 消息
 
