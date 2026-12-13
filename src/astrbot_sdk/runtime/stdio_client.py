@@ -25,6 +25,8 @@ from ..errors import (
     NotFound,
     RemotePluginError,
 )
+from ..events import MessageEvent
+from ..messages import MessageChain
 from ..protocol import (
     MAX_FRAME_BYTES,
     PROTOCOL_VERSION,
@@ -82,6 +84,8 @@ class PluginHandshake:
     handlers: tuple[HandlerDescriptor, ...]
     capabilities: tuple[str, ...]
     web_routes: tuple[dict[str, Any], ...] = ()
+    services: tuple[tuple[str, list[str]], ...] = ()
+    components: tuple[list[dict[str, str]], ...] = ()
 
 
 class StdioPluginClient:
@@ -124,6 +128,7 @@ class StdioPluginClient:
         self.logger = logger or logging.getLogger("astrbot.plugin_runner")
         self.capability_handler = capability_handler
         self.handshake: PluginHandshake | None = None
+        self.astrbot_version: str | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._reader_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
@@ -185,6 +190,7 @@ class StdioPluginClient:
                     "initialize",
                     {
                         "protocol_versions": [PROTOCOL_VERSION],
+                        "astrbot_version": self.astrbot_version,
                         "config": encode_value(config),
                         "capabilities": [
                             {
@@ -311,6 +317,7 @@ class StdioPluginClient:
             raise HostUnavailable("plugin Runner is not running")
 
         invocation_id = f"host-invoke:{uuid.uuid4().hex}"
+        event = next((arg for arg in args if isinstance(arg, MessageEvent)), None)
         queue: asyncio.Queue[ProtocolFrame | Exception] = asyncio.Queue()
         self._streams[invocation_id] = queue
         completed = False
@@ -343,6 +350,8 @@ class StdioPluginClient:
                     )
                     if stopped:
                         completed = True
+                        if event is not None and frame.event_extra:
+                            event._extra_writes.update(frame.event_extra)
                     yield result
                     if stopped:
                         return
@@ -354,6 +363,8 @@ class StdioPluginClient:
                     )
                 elif isinstance(frame, ResponseFrame):
                     completed = True
+                    if event is not None and frame.event_extra:
+                        event._extra_writes.update(frame.event_extra)
                     return
                 elif isinstance(frame, ErrorFrame):
                     completed = True
@@ -389,7 +400,10 @@ class StdioPluginClient:
     async def _invoke_stream(
         self,
         params: Mapping[str, Any],
-    ) -> AsyncIterator[dict[str, Any]]:
+        *,
+        source: AsyncIterator[Any] | None = None,
+        event: MessageEvent | None = None,
+    ) -> AsyncIterator[Any]:
         """Run one streaming invocation and yield decoded items."""
         if not self.is_running:
             raise HostUnavailable("plugin Runner is not running")
@@ -414,15 +428,31 @@ class StdioPluginClient:
                     expected_sequence += 1
                     if frame.sequence != expected_sequence:
                         raise InvalidRequest("remote yield sequence does not match")
-                    yield decode_value(frame.result)
+                    chunk = None
+                    if source is not None and frame.result == {"pull": True}:
+                        async for item in source:
+                            if isinstance(item, MessageChain):
+                                chunk = encode_value(item)
+                                break
+                            yield item
+                    else:
+                        result = decode_value(frame.result)
+                        if (
+                            source is not None or "outbound" in params
+                        ) and not isinstance(result, MessageChain):
+                            raise InvalidRequest("Expected a message chain")
+                        yield result
                     await self._send(
                         AckFrame(
                             id=invocation_id,
                             sequence=frame.sequence,
+                            chunk=chunk,
                         )
                     )
                 elif isinstance(frame, ResponseFrame):
                     completed = True
+                    if event is not None and frame.event_extra:
+                        event._extra_writes.update(frame.event_extra)
                     return
                 elif isinstance(frame, ErrorFrame):
                     completed = True
@@ -436,6 +466,20 @@ class StdioPluginClient:
             if not completed and self.is_running:
                 with contextlib.suppress(HostUnavailable):
                     await self._send(CancelFrame(id=invocation_id))
+
+    def invoke_message_stream(
+        self, handler_id: str, event: MessageEvent, source: AsyncIterator[Any]
+    ) -> AsyncIterator[Any]:
+        """Pull input in the caller's task and keep platform control chunks local."""
+        return self._invoke_stream(
+            {"message_stream": handler_id, "event": encode_value(event)},
+            source=source,
+            event=event,
+        )
+
+    def outbound_stream(self, token: str) -> AsyncIterator[MessageChain]:
+        """Consume a Runner-owned outbound stream with backpressure."""
+        return self._invoke_stream({"outbound": token})
 
     async def invoke_views(
         self,
@@ -479,13 +523,14 @@ class StdioPluginClient:
                 "context": encode_value(call),
                 "args": encode_value(dict(args)),
             },
+            event=call.event,
         )
         return decode_value(result)
 
     async def invoke_hook(
         self,
         handler_id: str,
-        event: Any,
+        event: MessageEvent | None,
         stage: str,
         payload: Mapping[str, Any],
     ) -> Any:
@@ -508,8 +553,13 @@ class StdioPluginClient:
                 "stage": stage,
                 "payload": encode_value(dict(payload), allow_unknown=True),
             },
+            event=event,
         )
         return decode_value(result)
+
+    async def invoke_service(self, **params: Any) -> Any:
+        """Invoke a declared method or notify an attached component."""
+        return decode_value(await self._request("invoke_service", encode_value(params)))
 
     async def ping(self) -> Any:
         """Probe Runner liveness; returns its protocol version payload."""
@@ -617,6 +667,7 @@ class StdioPluginClient:
         params: Mapping[str, Any],
         *,
         timeout: float | None = None,  # noqa: ASYNC109
+        event: MessageEvent | None = None,
     ) -> Any:
         """Send one request and wait for its final response.
 
@@ -624,6 +675,7 @@ class StdioPluginClient:
             method: Runner method name.
             params: JSON-compatible request parameters.
             timeout: Optional per-request timeout override in seconds.
+            event: Event snapshot that receives successful extra writes.
 
         Returns:
             Successful response result.
@@ -639,7 +691,17 @@ class StdioPluginClient:
         effective = timeout if timeout is not None else self.timeout
         if method == "initialize":
             effective = self.start_timeout
-        return await peer.request(method, params, timeout_seconds=effective)
+
+        def consume_response(frame: ResponseFrame) -> None:
+            if event is not None and frame.event_extra:
+                event._extra_writes.update(frame.event_extra)
+
+        return await peer.request(
+            method,
+            params,
+            timeout_seconds=effective,
+            on_response=consume_response if event is not None else None,
+        )
 
     async def _handle_runner_request(self, frame: RequestFrame) -> Any:
         """Authorize and dispatch one Runner-to-Host capability call.
@@ -813,6 +875,8 @@ class StdioPluginClient:
             handlers=tuple(handlers),
             capabilities=tuple(raw_capabilities),
             web_routes=tuple(dict(item) for item in web_routes),
+            services=tuple(result.get("services", {}).items()),
+            components=tuple(result.get("components", ())),
         )
 
     async def _send(

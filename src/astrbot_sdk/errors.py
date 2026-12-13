@@ -65,6 +65,10 @@ class DeadlineExceeded(AstrBotSDKError):
     code = "DEADLINE_EXCEEDED"
 
 
+class ServiceUnavailableError(AstrBotSDKError):
+    code = "SERVICE_UNAVAILABLE"
+
+
 class HostUnavailable(AstrBotSDKError):
     code = "HOST_UNAVAILABLE"
 
@@ -100,6 +104,7 @@ _REMOTE_ERROR_TYPES: dict[str, type[AstrBotSDKError]] = {
     "RATE_LIMITED": RateLimited,
     "DEADLINE_EXCEEDED": DeadlineExceeded,
     "HOST_UNAVAILABLE": HostUnavailable,
+    "SERVICE_UNAVAILABLE": ServiceUnavailableError,
 }
 
 

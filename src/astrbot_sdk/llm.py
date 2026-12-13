@@ -9,7 +9,7 @@ from .assets import AssetRef
 from .conversations import Message
 from .errors import CapabilityDenied, InvalidRequest
 from .events import UMO, MessageEvent
-from .protocol_registry import register_protocol_dataclass
+from .protocol_registry import JSONValue, register_protocol_dataclass
 
 if TYPE_CHECKING:
     from .context import PluginContext
@@ -20,8 +20,19 @@ _GENERATE_CAPABILITY = "llm.generate"
 class ProviderKind(StrEnum):
     CHAT = "chat"
     EMBEDDING = "embedding"
+    RERANK = "rerank"
+    DECISION = "decision"
     SPEECH_TO_TEXT = "speech_to_text"
     TEXT_TO_SPEECH = "text_to_speech"
+
+
+@register_protocol_dataclass
+@dataclass(frozen=True, slots=True)
+class RerankResult:
+    """Position in the original document list and provider relevance score."""
+
+    index: int
+    relevance_score: float
 
 
 @register_protocol_dataclass
@@ -37,11 +48,23 @@ class ProviderInfo:
 
 @register_protocol_dataclass
 @dataclass(frozen=True, slots=True)
+class ChatToolCall:
+    """A tool call requested by the chat provider."""
+
+    id: str
+    name: str
+    arguments: dict[str, JSONValue]
+    extra_content: dict[str, JSONValue] | None = None
+
+
+@register_protocol_dataclass
+@dataclass(frozen=True, slots=True)
 class ChatResponse:
     """One-shot chat completion result."""
 
     content: str
     reasoning_content: str | None = None
+    tool_calls: tuple[ChatToolCall, ...] = ()
 
 
 @register_protocol_dataclass
@@ -158,8 +181,9 @@ class LLMService:
         *,
         messages: tuple[Message, ...] = (),
         umo: UMO | None = None,
-        provider_id: str | None = None,
+        chat_provider_id: str | None = None,
         system_prompt: str | None = None,
+        tools: tuple[str, ...] | None = None,
     ) -> ChatResponse:
         """Run one chat completion.
 
@@ -171,11 +195,12 @@ class LLMService:
             input: User input for this turn.
             messages: Prior conversation history.
             umo: Optional session for provider selection.
-            provider_id: Optional explicit provider instance.
+            chat_provider_id: Optional explicit chat provider instance.
             system_prompt: Optional system prompt override.
+            tools: Names of this plugin's active registered tools to offer to the model.
 
         Returns:
-            The completion response.
+            The completion text and any tool calls requested by the model.
         """
         history = list(messages)
         if isinstance(input, str):
@@ -188,15 +213,38 @@ class LLMService:
         payload = {
             "messages": history,
             "system_prompt": system_prompt,
-            "provider_id": provider_id,
+            "provider_id": chat_provider_id,
             "umo": umo if umo is not None else self._ctx._ambient_umo(),
         }
+        if tools is not None:
+            payload["tools"] = tools
         result = await self._ctx._invoke_capability(
             _GENERATE_CAPABILITY,
             "generate",
             payload,
         )
         return result["response"]
+
+    async def rerank(
+        self,
+        query: str,
+        documents: list[str] | tuple[str, ...],
+        *,
+        provider_id: str | None = None,
+        top_n: int | None = None,
+    ) -> list[RerankResult]:
+        """Rank candidate documents, retaining their original indices."""
+        result = await self._ctx._invoke_capability(
+            "llm.rerank",
+            "rerank",
+            {
+                "query": query,
+                "documents": documents,
+                "provider_id": provider_id,
+                "top_n": top_n,
+            },
+        )
+        return list(result["results"])
 
     async def embed(
         self,

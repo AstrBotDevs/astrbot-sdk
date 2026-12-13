@@ -23,6 +23,7 @@ class ViewSpec:
     ] = "plugin_page"
     title: str = ""
     description: str = ""
+    icon: str | None = None
     version: int = 1
     actions: tuple[str, ...] = ()
 

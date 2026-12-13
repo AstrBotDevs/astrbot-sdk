@@ -75,7 +75,7 @@ class DecisionService:
         state: DecisionState | None = None,
         *,
         provider_id: str | None = None,
-    ) -> dict[str, DecisionAnswer]:
+    ) -> Mapping[str, DecisionAnswer]:
         """Ask several questions in one request, preserving their keys."""
         return await self._ctx._invoke_capability(
             "decision.ask",

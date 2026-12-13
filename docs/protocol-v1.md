@@ -198,15 +198,31 @@ Runner 此时暂停生成器。Host 完成对应的下游 Pipeline 后发送：
 
 - `yield None` 仍产生 `yield` frame，表示只向后继续 Pipeline。
 - `Propagation.STOP` 会关闭生成器；Host 不发送 `ack`。
+- 事件附加字段的写入通过终止 frame 的可选 `event_extra` 对象回传。普通
+  handler、hook 和工具使用成功 response，停止传播的 handler 使用最后一个
+  yield。字段只包含通过 `set_extra()` 写入的键。
 - sequence 从 `1` 开始，必须严格递增。
 - Host 放弃消费 invocation 时发送 `cancel`。
 - 连接断开时 Runner 取消所有未完成 invocation。
+
+## 服务和消息流
+
+`initialize` 可带 `astrbot_version`。响应的 `services` 是服务名到方法名列表的映射，
+`components` 按组件列出所需的字段、插件 ID 和服务 ID。Host 验证权限后统一发布。
+`service.call` 的 `require` 返回带注册代次的描述；`call` 时 Host 再检查代次和方法。
+Host 用 `invoke_service` 将参数或组件通知送至 Runner。两端复用协议值编码，无需插件自行转换。
+
+`invoke` 带 `message_stream` 时，Runner 用 `yield` 的 `{"pull": true}` 请求下一块，
+Host 的同序号 `ack.chunk` 携带编码后的消息链，缺省表示输入结束。普通输出仍逐块等待 `ack`。
+`message.send` 的 `send_streaming` 使用当前事件临时引用，Host 通过 `invoke.outbound` 消费一次性流。
+取消时关闭生成器，只有正常结束才提交事件附加字段。
 
 ## DTO
 
 协议只传 JSON DTO，不传 pickle、Python module、Host 对象或平台对象。
 
 - `MessageEvent`、`MessageChain` 使用带 `$type` 的 SDK value envelope。
+- `MessageEvent` 的 `extra` 字段携带派发时的公开附加字段，值是普通 JSON。
 - 消息段使用现有名称，如 `Plain`、`At`、`Reply`、`Image`、`Record`。
 - 未知入站消息段使用 `UnknownSegment`，不能用于出站结果。
 - 媒体跨进程只接受公开 URL 或 `AssetRef`。

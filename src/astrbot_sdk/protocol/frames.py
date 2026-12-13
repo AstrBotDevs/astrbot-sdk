@@ -7,6 +7,7 @@ from types import MappingProxyType
 from typing import Any
 
 from ..errors import InvalidRequest
+from ..protocol_registry import JSONValue
 
 PROTOCOL_VERSION = 1
 MAX_FRAME_BYTES = 8 * 1024 * 1024
@@ -31,6 +32,7 @@ class ResponseFrame:
 
     id: str
     result: Any = None
+    event_extra: dict[str, JSONValue] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +42,7 @@ class YieldFrame:
     id: str
     sequence: int
     result: Any = None
+    event_extra: dict[str, JSONValue] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +51,7 @@ class AckFrame:
 
     id: str
     sequence: int
+    chunk: JSONValue = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +121,11 @@ def encode_frame(frame: ProtocolFrame) -> bytes:
     else:
         raise InvalidRequest(f"unsupported protocol frame: {type(frame)!r}")
 
+    if isinstance(frame, AckFrame) and frame.chunk is not None:
+        data["chunk"] = frame.chunk
+    if isinstance(frame, ResponseFrame | YieldFrame) and frame.event_extra:
+        data["event_extra"] = frame.event_extra
+
     try:
         encoded = (
             json.dumps(
@@ -168,8 +177,20 @@ def decode_frame(data: bytes | str) -> ProtocolFrame:
         if not isinstance(params, dict):
             raise InvalidRequest("request params must be a JSON object")
         return RequestFrame(id=frame_id, method=method, params=params)
+    event_extra = None
+    if frame_type in ("response", "yield"):
+        event_extra = payload.get("event_extra")
+        if event_extra is not None:
+            if not isinstance(event_extra, dict):
+                raise InvalidRequest("event extras must be a JSON object")
+            try:
+                json.dumps(event_extra, allow_nan=False)
+            except ValueError as exc:
+                raise InvalidRequest("invalid event extra value") from exc
     if frame_type == "response":
-        return ResponseFrame(id=frame_id, result=payload.get("result"))
+        return ResponseFrame(
+            id=frame_id, result=payload.get("result"), event_extra=event_extra
+        )
     if frame_type == "yield":
         sequence = payload.get("sequence")
         if type(sequence) is not int or sequence < 1:
@@ -178,12 +199,13 @@ def decode_frame(data: bytes | str) -> ProtocolFrame:
             id=frame_id,
             sequence=sequence,
             result=payload.get("result"),
+            event_extra=event_extra,
         )
     if frame_type == "ack":
         sequence = payload.get("sequence")
         if type(sequence) is not int or sequence < 1:
             raise InvalidRequest("ack sequence must be a positive integer")
-        return AckFrame(id=frame_id, sequence=sequence)
+        return AckFrame(id=frame_id, sequence=sequence, chunk=payload.get("chunk"))
     if frame_type == "cancel":
         return CancelFrame(id=frame_id)
     if frame_type == "error":

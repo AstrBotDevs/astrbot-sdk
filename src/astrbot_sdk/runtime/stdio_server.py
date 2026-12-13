@@ -19,6 +19,7 @@ from ..errors import (
     RemoteHostError,
 )
 from ..events import MessageEvent
+from ..messages import MessageChain
 from ..protocol import (
     MAX_FRAME_BYTES,
     PROTOCOL_VERSION,
@@ -37,6 +38,7 @@ from ..protocol import (
 )
 from ..registration import HandlerKind
 from ..results import Propagation
+from ..services import prepare_outbound_chain
 from ..tools import tool_params_schema
 from .loader import LoadedPlugin, load_plugin
 from .peer import Peer
@@ -192,7 +194,7 @@ class StdioPluginServer:
         )
         self._invocations: dict[
             str,
-            tuple[asyncio.Task[None], asyncio.Queue[int]],
+            tuple[asyncio.Task[None], asyncio.Queue[AckFrame]],
         ] = {}
         self._capability_streams: dict[
             str,
@@ -229,10 +231,18 @@ class StdioPluginServer:
                             raise InvalidRequest("Runner is not initialized")
                         if frame.id in self._invocations:
                             raise InvalidRequest(f"duplicate invocation id: {frame.id}")
-                        acknowledgements: asyncio.Queue[int] = asyncio.Queue()
+                        acknowledgements: asyncio.Queue[AckFrame] = asyncio.Queue()
                         task = asyncio.create_task(
-                            self._run_web_invocation(frame, acknowledgements)
-                            if frame.params.get("web") or frame.params.get("views")
+                            self._run_stream_invocation(frame, acknowledgements)
+                            if any(
+                                key in frame.params
+                                for key in (
+                                    "web",
+                                    "views",
+                                    "message_stream",
+                                    "outbound",
+                                )
+                            )
                             else self._run_invocation(frame, acknowledgements)
                         )
                         self._invocations[frame.id] = (task, acknowledgements)
@@ -241,7 +251,7 @@ class StdioPluginServer:
                     elif isinstance(frame, AckFrame):
                         invocation = self._invocations.get(frame.id)
                         if invocation is not None:
-                            invocation[1].put_nowait(frame.sequence)
+                            invocation[1].put_nowait(frame)
                     elif isinstance(frame, CancelFrame):
                         invocation = self._invocations.get(frame.id)
                         if invocation is not None:
@@ -299,6 +309,14 @@ class StdioPluginServer:
             return {"protocol_version": PROTOCOL_VERSION}
         if frame.method == "initialize":
             return await self._initialize(frame)
+        if frame.method == "invoke_service":
+            if self.loaded_plugin is None or self._initializing:
+                raise InvalidRequest("Runner is not initialized")
+            return encode_value(
+                await self.loaded_plugin.instance.ctx.service._dispatch(
+                    decode_value(dict(frame.params))
+                )
+            )
         if frame.method == "reconfigure":
             if self.loaded_plugin is None:
                 raise InvalidRequest("Runner is not initialized")
@@ -318,7 +336,13 @@ class StdioPluginServer:
                 call,
                 args,
             )
-            return encode_value(result)
+            return ResponseFrame(
+                id=frame.id,
+                result=encode_value(result),
+                event_extra=call.event._extra_writes
+                if call.event is not None
+                else None,
+            )
         if frame.method == "invoke_hook":
             if self.loaded_plugin is None:
                 raise InvalidRequest("Runner is not initialized")
@@ -333,7 +357,11 @@ class StdioPluginServer:
                 event,
                 payload,
             )
-            return encode_value(result)
+            return ResponseFrame(
+                id=frame.id,
+                result=encode_value(result),
+                event_extra=event._extra_writes if event is not None else None,
+            )
         if frame.method == "session_consider":
             event = decode_value(frame.params.get("event"))
             if not isinstance(event, MessageEvent):
@@ -400,6 +428,7 @@ class StdioPluginServer:
             config = decode_value(frame.params.get("config"))
             loaded = load_plugin(
                 self.plugin_root,
+                astrbot_version=frame.params.get("astrbot_version"),
                 config=config,
                 granted_capabilities=CapabilitySet(grants),
                 host_capability_invoker=self._invoke_host_capability,
@@ -485,6 +514,7 @@ class StdioPluginServer:
                     for route in handshake_ctx.web.routes
                 ],
                 "capabilities": list(handshake_ctx.capabilities),
+                **handshake_ctx.service._manifest(),
             }
         finally:
             self._initializing = False
@@ -515,21 +545,57 @@ class StdioPluginServer:
         )
         return decode_value(result)
 
-    async def _run_web_invocation(
+    async def _run_stream_invocation(
         self,
         frame: RequestFrame,
-        acknowledgements: asyncio.Queue[int],
+        acknowledgements: asyncio.Queue[AckFrame],
     ) -> None:
-        """Invoke one web route and stream the response with backpressure.
+        """Stream web responses, view files or message chains with backpressure.
 
         Every yielded item (response info and each body chunk) is
         acknowledged by the Host before the next is produced, so slow
         clients throttle the plugin's generator (SSE, large files).
         """
+        event = None
+        sequence = 0
+
+        async def incoming() -> AsyncIterator[MessageChain]:
+            nonlocal sequence
+            while True:
+                sequence += 1
+                await self._send(
+                    YieldFrame(id=frame.id, sequence=sequence, result={"pull": True})
+                )
+                ack = await acknowledgements.get()
+                if ack.sequence != sequence:
+                    raise InvalidRequest("Stream pull sequence does not match")
+                if ack.chunk is None:
+                    return
+                chunk = decode_value(ack.chunk)
+                if not isinstance(chunk, MessageChain):
+                    raise InvalidRequest("Expected a message chain")
+                yield chunk
+
         try:
             if self.loaded_plugin is None:
                 raise InvalidRequest("Runner is not initialized")
-            if frame.params.get("views") is not None:
+            ctx = self.loaded_plugin.instance.ctx
+            if "message_stream" in frame.params:
+                registration = self.loaded_plugin.get_handler(
+                    frame.params["message_stream"]
+                )
+                event = decode_value(frame.params.get("event"))
+                if (
+                    registration.spec.kind is not HandlerKind.HOOK_MESSAGE_STREAM
+                    or not isinstance(event, MessageEvent)
+                ):
+                    raise InvalidRequest("Invalid message stream invocation")
+                ctx._bind_ambient_event(event)
+                ctx._bind_ambient_umo(event.umo)
+                stream = registration.handler(event, incoming())
+            elif "outbound" in frame.params:
+                stream = ctx.messages._outbound.pop(frame.params["outbound"])
+            elif frame.params.get("views") is not None:
                 views_params = frame.params["views"]
                 if not isinstance(views_params, Mapping):
                     raise InvalidRequest("views params must be an object")
@@ -548,28 +614,37 @@ class StdioPluginServer:
                 if not isinstance(request, WebRequestInfo):
                     raise InvalidRequest("web request must be a WebRequestInfo")
                 stream = self.loaded_plugin.invoke_web(request)
-            sequence = 0
-            async for item in stream:
-                sequence += 1
-                await self._send(
-                    YieldFrame(
-                        id=frame.id,
-                        sequence=sequence,
-                        result=encode_value(item),
-                    ),
-                )
-                acknowledged_sequence = await acknowledgements.get()
-                if acknowledged_sequence != sequence:
-                    raise InvalidRequest(
-                        "web stream acknowledgement sequence does not match"
+            async with contextlib.aclosing(stream):
+                async for item in stream:
+                    if event is not None or "outbound" in frame.params:
+                        if not isinstance(item, MessageChain):
+                            raise InvalidRequest(
+                                "Message stream must yield MessageChain"
+                            )
+                        item = await prepare_outbound_chain(item, ctx.assets)
+                    sequence += 1
+                    await self._send(
+                        YieldFrame(
+                            id=frame.id, sequence=sequence, result=encode_value(item)
+                        )
                     )
-            await self._send(ResponseFrame(id=frame.id, result=None))
+                    if (await acknowledgements.get()).sequence != sequence:
+                        raise InvalidRequest(
+                            "Stream acknowledgement sequence does not match"
+                        )
+            await self._send(
+                ResponseFrame(
+                    id=frame.id,
+                    result=None,
+                    event_extra=event._extra_writes if event else None,
+                )
+            )
         except asyncio.CancelledError:
             await self._send(
                 ErrorFrame(
                     id=frame.id,
                     code="CANCELLED",
-                    message="web invocation was cancelled",
+                    message="stream invocation was cancelled",
                 ),
             )
             raise
@@ -584,7 +659,7 @@ class StdioPluginServer:
     async def _run_invocation(
         self,
         frame: RequestFrame,
-        acknowledgements: asyncio.Queue[int],
+        acknowledgements: asyncio.Queue[AckFrame],
     ) -> None:
         """Invoke a handler and suspend after each yielded result.
 
@@ -604,6 +679,7 @@ class StdioPluginServer:
                 raise InvalidRequest("handler args or kwargs are invalid")
 
             args = [decode_value(value) for value in raw_args]
+            event = next((arg for arg in args if isinstance(arg, MessageEvent)), None)
             kwargs = {
                 str(key): decode_value(value) for key, value in raw_kwargs.items()
             }
@@ -614,21 +690,28 @@ class StdioPluginServer:
                 **kwargs,
             ):
                 sequence += 1
+                stopped = result is not None and result.propagation is Propagation.STOP
                 await self._send(
                     YieldFrame(
                         id=frame.id,
                         sequence=sequence,
                         result=encode_result(result),
+                        event_extra=event._extra_writes if stopped and event else None,
                     )
                 )
-                if result is not None and result.propagation is Propagation.STOP:
-                    continue
-                acknowledged_sequence = await acknowledgements.get()
+                if stopped:
+                    return  # A stop yield is terminal and needs no acknowledgement.
+                acknowledged_sequence = (await acknowledgements.get()).sequence
                 if acknowledged_sequence != sequence:
                     raise InvalidRequest(
                         "yield acknowledgement sequence does not match"
                     )
-            await self._send(ResponseFrame(id=frame.id, result=None))
+            await self._send(
+                ResponseFrame(
+                    id=frame.id,
+                    event_extra=event._extra_writes if event is not None else None,
+                )
+            )
         except asyncio.CancelledError:
             await self._send(
                 ErrorFrame(

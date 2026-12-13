@@ -433,7 +433,7 @@ UMO 只定位消息会话，不代表 AstrBot 的 LLM Conversation。
 
 ## MessageEvent
 
-`MessageEvent` 是不可变事件上下文，不是 Host `AstrMessageEvent` 的代理：
+`MessageEvent` 是 Host 派发给 Runner 的事件快照。
 
 ```python
 class MessageEvent:
@@ -470,6 +470,8 @@ class MessageEvent:
     def is_private_chat(self) -> bool: ...
     def get_platform_name(self) -> str: ...
     def get_platform_id(self) -> str: ...
+    def get_extra(self, key: str | None = None, default: Any = None) -> Any: ...
+    def set_extra(self, key: str, value: JSONValue) -> None: ...
 
     def reply(
         self,
@@ -499,12 +501,16 @@ event.unified_msg_origin
 
 `event.message` 保留入站消息段的顺序。`event.get_messages()` 返回 SDK 消息段的列表副本，便于读取 `At`、`Reply`、`Record` 等内容。`event.get_message_type()` 返回 SDK 的 `MessageType`。
 
+Host 派发事件时会带上公开的附加字段。`get_extra()` 和 `set_extra()` 在 Runner
+本地同步执行。写入仅接受 JSON 值，当前 handler 可以立即读到。省略 `key` 会返回
+全部公开字段的副本。handler 正常结束时，Runner 一次回传写入，同一事件的后续 SDK
+handler 会看到更新。处理期间发起的 Host 调用读取的是 Host 已收到的值。
+
 不提供：
 
 - `raw_message`；
 - `event.bot`；
 - platform client 或 adapter；
-- 可变 extras；
 - `set_result()`、`clear_result()` 等 Host 状态修改方法；
 - `send()` 或 `wait_next()`。
 
@@ -662,6 +668,55 @@ if self.ctx.capabilities.has("llm.generate"):
 - optional capability 未授予时，插件继续启动，对应 handler 和服务调用不可用。
 - capability 校验以 Host 为准，`ctx.capabilities` 不能代替 Host 鉴权。
 
+### 插件服务
+
+与 Core 共用服务注册表。`metadata.yaml` 中 `dependencies: {"acme/search": ">=1,<2"}` 表示硬依赖，
+Host 按版本和依赖顺序启动插件，并保护被依赖的提供方；可选服务不必写硬依赖。
+
+```python
+from typing import Protocol
+from astrbot_sdk import Plugin, lifecycle, service_contract
+
+@service_contract("lookup")
+class Lookup(Protocol):
+    async def find(self, text: str) -> list[str]: ...
+
+class SearchPlugin(Plugin):
+    @lifecycle.startup
+    async def start(self):
+        self.ctx.service.provide((Lookup, self))  # service.provide
+
+    async def find(self, text: str) -> list[str]:
+        return [text]
+```
+
+```python
+if await ctx.service.probe("acme/search", "lookup"):  # service.call
+    search = await ctx.service.require("acme/search", "lookup", timeout=5)
+    matches = await search.find("AstrBot")
+```
+
+跨进程时由 SDK 自动编解码参数和返回值。可以直接传 `UMO`、`MessageChain`、`bytes` 等协议值；
+不支持任意 Python 实例。提供方重启后旧引用抛 `ServiceUnavailableError`，重新 `require` 即可。
+启动期间 `require` 不等待。需要自动重绑时，用 `@requires_services([ServiceRequirement("search", "acme/search", "lookup")])`
+装饰组件，在启动时调用 `ctx.service.attach(component)`；`on_services_ready()` 前注入 `component.search`，
+`on_services_lost()` 前移除。两个回调均为异步。
+
+### 流式消息
+
+`@on.message_stream()` 接收 `(event, stream)` 并逐块 `yield MessageChain`，需要 `message.observe` 和 `message.modify`。
+Core 按优先级串联过滤器，推理等平台控制帧留在 Host。文本可能跨块分割，缓存的尾部应在正常读完后输出，
+避免在 `finally` 中投递。当前事件内也可 `await ctx.messages.send_streaming(chunks())`，需要 `message.send`；
+`chunks()` 是按需产生消息内容的异步生成器，实际投递取决于适配器的流式支持。
+
+### Host 版本、模型和视图
+
+`ctx.astrbot_version` 是握手提供的 Core 版本，独立加载时可能为 `None`。
+`ctx.llm.current_provider()` 和 `list_providers()` 接受 `ProviderKind.RERANK` 和 `ProviderKind.DECISION`。
+`await ctx.llm.rerank(query, documents, provider_id=None, top_n=None)` 需要 `llm.rerank`，
+结果为 `list[RerankResult]`，每项包含原文档的 `index` 和 `relevance_score`。
+`metadata.yaml` 的 `views[].icon` 使用相对插件根目录的图片路径，外部 Runner 图标最大 512 KiB。
+
 ## 错误与取消
 
 SDK 公共错误：
@@ -728,17 +783,19 @@ Question / Answer 类型位于 `astrbot_sdk.decision`，支持 choice、boolean�
 单题可用 `choose()` 或 `yes_no()`。省略 Provider ID 时使用 Core 配置的默认
 判断模型。声明 `decision.ask`。
 
-`ctx.agent.run_turn(input_message=[PlainInput("你好")], umo=event.umo)` 向会话
+`ctx.agent.run_turn(input_message=[PlainInput("你好")])` 向当前聊天
 提交一轮，沿用会话配置。声明 `agent.run`。输入、输出及运行事件类型位于
 `astrbot_sdk.agents`。图片和文件输入使用 HTTP(S) URL 或上传后得到的
 `AssetRef`。默认继承同一 UMO 下当前事件的身份。也可以传
 `source_event=event` 显式指定来源，省略 `umo` 时使用该事件的 UMO。
 显式指定的事件须由 Host 提供，且仍处于处理期间。
+通过 `conversation_id=cid` 可选择已保存的对话。在后台任务中，Core
+可以用已登记的对话 ID 推断 UMO。目标对话和显式传入的 UMO 必须匹配。
 调用返回 `AgentRun`，可等待 `result()`、迭代 `events()`，
 或者调用 `get_session()`、`cancel()`、`follow_up()` 和 `steer()`。steer 被接收后
 返回可等待的消费回执。默认由 Core 投递回复。设置 `send_to_user=False` 时，
 通过 `output.ready` 获取准备好的输出。传入的 JSON `metadata` 在该轮事件上
-可通过 `event.agent_metadata` 读取。Runner 断线后，Host 会清理句柄并取消
+可通过 `event.get_extra("agent_metadata", {})` 读取。Runner 断线后，Host 会清理句柄并取消
 该 Runner 提交的未完成 turn。
 
 `ctx.conversations` 使用 Core 的对话接口。用

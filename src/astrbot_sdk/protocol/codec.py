@@ -312,7 +312,7 @@ def encode_message_event(event: MessageEvent) -> dict[str, JSONValue]:
         "command": command,
         "is_wake": event.is_wake,
         "source_token": event._source_token,
-        "agent_metadata": encode_value(event.agent_metadata),
+        "extra": event.get_extra(),
     }
 
 
@@ -334,6 +334,14 @@ def decode_message_event(data: Mapping[str, Any]) -> MessageEvent:
         sender = data["sender"]
         message = data["message"]
         message_str = data.get("message_str")
+        extra = data.get("extra")
+        if extra is None:
+            metadata = data.get("agent_metadata", {})
+            if not isinstance(metadata, dict):
+                raise TypeError
+            extra = {"agent_metadata": metadata} if metadata else {}
+        elif not isinstance(extra, dict):
+            raise TypeError
         if not all(
             isinstance(item, Mapping) for item in (umo, message_ref, sender)
         ) or not isinstance(message, list):
@@ -373,7 +381,7 @@ def decode_message_event(data: Mapping[str, Any]) -> MessageEvent:
             command=command,
             is_wake=bool(data.get("is_wake", False)),
             _source_token=data.get("source_token"),
-            agent_metadata=dict(data.get("agent_metadata", {})),
+            _extra=dict(extra),
             _message_str=message_str,
         )
     except (KeyError, TypeError, ValueError) as exc:

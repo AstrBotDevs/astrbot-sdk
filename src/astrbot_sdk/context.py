@@ -15,6 +15,7 @@ from .decision import DecisionService
 from .errors import CapabilityDenied, HostUnavailable, RemoteError, map_remote_error
 from .events import UMO
 from .llm import LLMService
+from .plugin_service import PluginServiceRegistry
 from .plugins import PluginRegistryService
 from .protocol_registry import register_protocol_dataclass
 from .render import RenderService
@@ -59,11 +60,13 @@ class PluginContext[ConfigT]:
     logger: logging.Logger
     capabilities: CapabilitySet
     data_dir: Path = Path(".")
+    astrbot_version: str | None = None
     storage: PluginStorage = field(init=False)
     messages: MessageService = field(init=False)
     conversations: ConversationService = field(init=False)
     assets: AssetService = field(init=False)
     plugins: PluginRegistryService = field(init=False)
+    service: PluginServiceRegistry = field(init=False)
     t2i: RenderService = field(init=False)
     sessions: SessionService = field(init=False)
     tools: ToolService = field(init=False)
@@ -92,6 +95,7 @@ class PluginContext[ConfigT]:
         self.conversations = ConversationService(self)
         self.assets = AssetService(self)
         self.plugins = PluginRegistryService(self)
+        self.service = PluginServiceRegistry(self)
         self.t2i = RenderService(self)
         self.sessions = SessionService(self)
         self.tools = ToolService(self)

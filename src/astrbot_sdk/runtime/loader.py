@@ -259,6 +259,37 @@ class LoadedPlugin:
                 },
             }
             return
+        if operation == "icon":
+            icon = next(
+                (
+                    view.get("icon")
+                    for view in self.metadata.pages
+                    if view.get("name") == page
+                ),
+                None,
+            )
+            if (
+                not isinstance(icon, str)
+                or not icon
+                or icon != path
+                or ":" in icon
+                or Path(icon).is_absolute()
+            ):
+                raise InvalidRequest("Undeclared view icon")
+            root = plugin_root.resolve()
+            file = (root / icon).resolve(strict=True)
+            if (
+                not file.is_relative_to(root)
+                or not file.is_file()
+                or file.suffix.lower() != Path(icon).suffix.lower()
+            ):
+                raise InvalidRequest("Invalid view icon")
+            with file.open("rb") as fp:
+                data = fp.read(512 * 1024 + 1)
+            if len(data) > 512 * 1024:
+                raise InvalidRequest("View icon exceeds 512 KiB")
+            yield {"chunk": data}
+            return
         if operation == "read":
             if not page or not path:
                 raise InvalidRequest("views.read requires page and path")
@@ -300,7 +331,12 @@ class LoadedPlugin:
     async def start(self) -> None:
         if self._started:
             return
-        await self._invoke_lifecycle(HandlerKind.LIFECYCLE_STARTUP)
+        service = self.instance.ctx.service
+        service._starting = True
+        try:
+            await self._invoke_lifecycle(HandlerKind.LIFECYCLE_STARTUP)
+        finally:
+            service._starting = False
         self._started = True
 
     async def reconfigure(self, config: Any) -> None:
@@ -530,6 +566,7 @@ def load_plugin(
     host_capability_invoker: HostCapabilityInvoker | None = None,
     host_capability_stream_invoker: HostCapabilityStreamInvoker | None = None,
     data_dir: str | Path | None = None,
+    astrbot_version: str | None = None,
 ) -> LoadedPlugin:
     root = Path(plugin_root).resolve()
     metadata = load_metadata(root)
@@ -564,6 +601,7 @@ def load_plugin(
         logger=logger or logging.getLogger(f"astrbot.plugin.{metadata.name}"),
         capabilities=grants,
         data_dir=plugin_data_dir,
+        astrbot_version=astrbot_version,
         _host_capability_invoker=host_capability_invoker,
         _host_capability_stream_invoker=host_capability_stream_invoker,
     )
@@ -580,6 +618,11 @@ def load_plugin(
     enabled: list[HandlerRegistration] = []
     for registration in registrations:
         capability_id = registration.spec.required_capability
+        if registration.spec.kind is HandlerKind.HOOK_MESSAGE_STREAM:
+            if "message.modify" not in metadata.capabilities.all_ids:
+                raise InvalidPluginDefinition("message_stream requires message.modify")
+            if not grants.has("message.modify"):
+                continue
         if capability_id is None:
             enabled.append(registration)
             continue

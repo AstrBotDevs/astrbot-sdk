@@ -19,6 +19,13 @@ class PluginRegistryService:
         """
         self._ctx = ctx
 
+    async def reload(self, plugin_id: str) -> tuple[bool, str | None]:
+        """Reload an installed plugin explicitly authorized by the Host."""
+        result = await self._ctx._invoke_capability(
+            "plugin.reload", "reload", {"plugin_id": plugin_id}
+        )
+        return result["success"], result["error"]
+
     async def get(self, plugin_id: str) -> PluginInfo | None:
         """Return public metadata of one plugin, or None when absent."""
         result = await self._ctx._invoke_capability(

@@ -88,12 +88,16 @@ class PluginMetadata:
     astrbot_version: str | None = None
     support_platforms: tuple[str, ...] = ()
     pages: tuple[Mapping[str, Any], ...] = ()
+    dependencies: Mapping[str, str] = field(default_factory=dict)
     i18n: Mapping[str, Any] = field(default_factory=dict)
     extra: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "i18n", MappingProxyType(dict(self.i18n)))
         object.__setattr__(self, "extra", MappingProxyType(dict(self.extra)))
+        object.__setattr__(
+            self, "dependencies", MappingProxyType(dict(self.dependencies))
+        )
 
     @property
     def plugin_id(self) -> str:
@@ -294,6 +298,10 @@ def parse_metadata(data: Mapping[str, Any]) -> PluginMetadata:
         )
 
     pages = normalized.get("views", normalized.get("pages", ()))
+    if isinstance(pages, Mapping):
+        pages = [pages]
+    if isinstance(pages, (list, tuple)):
+        pages = [{"name": item} if isinstance(item, str) else item for item in pages]
     if not isinstance(pages, list | tuple) or not all(
         isinstance(item, Mapping) for item in pages
     ):
@@ -304,7 +312,30 @@ def parse_metadata(data: Mapping[str, Any]) -> PluginMetadata:
     if not isinstance(i18n, Mapping):
         raise InvalidPluginMetadata("i18n must be a mapping")
 
+    dependencies = normalized.get("dependencies", {})
+    if not isinstance(dependencies, Mapping):
+        raise InvalidPluginMetadata(
+            "dependencies must map author/name to a version range"
+        )
+    constraints = {}
+    for dependency, specifier in dependencies.items():
+        if (
+            not isinstance(dependency, str)
+            or dependency.count("/") != 1
+            or any(
+                not part or not part.isprintable() or part.strip() != part
+                for part in dependency.split("/")
+            )
+            or dependency.lower() in constraints
+            or not isinstance(specifier, str)
+            or not specifier.strip()
+        ):
+            raise InvalidPluginMetadata(f"Invalid plugin dependency: {dependency!r}")
+        _validate_specifier(specifier, f"dependencies.{dependency}")
+        constraints[dependency.lower()] = specifier
+
     known_fields = {
+        "dependencies",
         "schema_version",
         "name",
         "display_name",
@@ -336,6 +367,7 @@ def parse_metadata(data: Mapping[str, Any]) -> PluginMetadata:
         astrbot_version=astrbot_version,
         support_platforms=tuple(support_platforms),
         pages=immutable_pages,
+        dependencies=constraints,
         i18n=i18n,
         runtime=_parse_runtime(normalized),
         capabilities=_parse_capabilities(normalized),

@@ -91,6 +91,22 @@ def test_message_event_round_trip(core_text: str | None) -> None:
     assert decoded.get_message_str() == decoded.message_str
 
 
+def test_event_extras_are_plain_json_and_only_set_extra_tracks_writes() -> None:
+    event = make_event()
+    metadata = {"$type": "custom", "value": [1]}
+    event.set_extra("agent_metadata", metadata)
+    metadata["value"].append(2)
+    event.get_extra("agent_metadata")["value"].append(3)
+    assert event.get_extra("missing", "default") == "default"
+    assert event.get_extra("agent_metadata") == {"$type": "custom", "value": [1]}
+    with pytest.raises(ValueError, match="JSON serializable"):
+        event.set_extra("invalid", float("nan"))
+    payload = encode_message_event(event)
+    decoded = decode_message_event(payload)
+    assert decoded.get_extra() == {"agent_metadata": {"$type": "custom", "value": [1]}}
+    assert decoded._extra_writes == {}
+
+
 def test_message_result_round_trip() -> None:
     result = MessageResult(
         propagation=Propagation.STOP,

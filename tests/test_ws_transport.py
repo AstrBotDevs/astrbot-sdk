@@ -86,6 +86,7 @@ from astrbot_sdk import Plugin, on
 class TestPlugin(Plugin):
     @on.command("hello")
     async def hello(self, event):
+        event.set_extra("reply_count", 2)
         yield event.reply("first")
         yield event.reply("second")
 """,
@@ -101,15 +102,18 @@ class TestPlugin(Plugin):
                     ("hello", "command")
                 }
 
-                stream = client.invoke("hello", make_event())
+                event = make_event()
+                stream = client.invoke("hello", event)
                 first = await anext(stream)
                 assert isinstance(first, MessageResult)
                 assert first.message.text == "first"
+                assert event.get_extra("reply_count") is None
                 second = await anext(stream)
                 assert isinstance(second, MessageResult)
                 assert second.message.text == "second"
                 with pytest.raises(StopAsyncIteration):
                     await anext(stream)
+                assert event.get_extra("reply_count") == 2
             finally:
                 await client.close()
 

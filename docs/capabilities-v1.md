@@ -107,13 +107,14 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | `llm.generate` | 调用聊天模型、流式生成，并读取可用聊天 Provider 的公开元数据 |
 | `llm.agent` | 启动可执行 Tool 的多步 Agent loop |
 | `llm.embed` | 调用 Embedding Provider |
+| `llm.rerank` | 调用重排模型并返回原文档索引和相关度 |
 | `speech.transcribe` | 调用 STT Provider |
 | `speech.synthesize` | 调用 TTS Provider |
 | `llm.tool.register` | 向 AstrBot Agent 注册当前插件提供的 Tool |
 | `llm.observe` | 只读观察 LLM request、response、Agent 和 Tool 调用 Pipeline |
 | `llm.modify` | 读取并修改 LLM request、response、Tool call 或 Tool result |
 
-`llm.generate` 不返回 Provider 实例。选择模型使用 `provider_id`，调用结果使用 SDK DTO。
+`llm.generate` 返回 SDK DTO。`ctx.llm.generate()` 用 `chat_provider_id` 指定聊天 Provider。
 
 调用 `ctx.llm.run_agent` 必须同时拥有 `llm.generate` 和 `llm.agent`。Agent 调用插件 Tool 时，Tool handler 仍受当前插件授权约束。
 
@@ -142,12 +143,32 @@ hook 收到的是 Runner 本地可写 DTO，不是 Host 内部可变对象。插
 | `web.route` | 在当前插件的路由命名空间下注册 HTTP handler |
 | `scheduler.manage` | 创建和管理属于当前插件的持久化任务 |
 | `plugin.inspect` | 读取已安装插件的公开元数据 |
+| `plugin.reload` | 仅重载 Host 明确授权的目标插件，默认拒绝 |
+| `service.provide` | 启动期间发布本插件的异步服务 |
+| `service.call` | 查询、获取、订阅并调用已发布服务 |
 
 `web.route` 只能注册到 Host 分配的插件前缀，不能覆盖 AstrBot 或其他插件的路由。
 
 `scheduler.manage` 只能访问当前插件创建的任务。持久化任务引用 handler ID，不能持久化 Python callable。
 
 `plugin.inspect` 只返回 `PluginInfo`，不返回插件实例、模块、配置或运行时对象。
+
+`plugin.reload` 建议放在 `metadata.yaml` 的 `capabilities.optional` 中（`- id: plugin.reload`）。
+外部 Runner 还需在 Host 的连接配置中授予该权限。两种 Runner 都需要管理员在
+`data/config/sdk_bridge_grants.json` 指定调用者的完整 ID、安装目录名（外部连接用安装名）和目标 ID：
+
+```json
+{
+  "acme/maintenance": {
+    "installation": "astrbot_plugin_maintenance",
+    "plugin.reload": ["acme/search"]
+  }
+}
+```
+
+重新加载调用方后生效。`ok, error = await ctx.plugins.reload("acme/search")` 只会定位一个已启动的非内置插件。
+不支持通配符、自重载、首次安装或全量重载。越权调用抛出 `CapabilityDenied`；版本或依赖不满足时返回 `(False, error)`。
+这是 Bridge 的接口授权；本机子进程仍受操作系统文件权限约束。
 
 ## PluginContext
 
@@ -309,17 +330,20 @@ class LLMService:
 
     async def generate(
         self,
-        request: str | ChatRequest,
+        input: str | Message | tuple[Message, ...],
         *,
+        messages: tuple[Message, ...] = (),
         umo: UMO | None = None,
-        provider_id: str | None = None,
+        chat_provider_id: str | None = None,
         system_prompt: str | None = None,
+        tools: tuple[str, ...] | None = None,
     ) -> ChatResponse: ...
 
     def stream(
         self,
-        request: str | ChatRequest,
+        input: str | Message | tuple[Message, ...],
         *,
+        messages: tuple[Message, ...] = (),
         umo: UMO | None = None,
         provider_id: str | None = None,
         system_prompt: str | None = None,
@@ -331,9 +355,14 @@ class LLMService:
     async def synthesize(self, request: SpeechRequest) -> AssetRef: ...
 ```
 
-传入 `str` 是单轮文本生成的快捷写法。需要消息历史、多模态输入、Tool 或高级参数时传入 `ChatRequest`；此时不能再传快捷关键字参数。
-
-`ChatRequest` 使用 `provider_id` 和可选 `umo` 选择 Provider。`ProviderInfo` 只包含 ID、类型、模型名和显示信息。
+`messages` 是本次调用的历史上下文，使用 `astrbot_sdk.conversations.Message` 元组。
+SDK 将 `input` 追加在历史之后。非空字符串输入会转换成一条用户消息。
+`generate()` 使用 `chat_provider_id` 指定 Provider，`stream()` 使用 `provider_id`。
+省略 Provider ID 时，Host 根据可选的 `umo` 选择当前聊天 Provider。
+`generate(tools=("get_weather",))` 将本插件已注册且启用的工具提供给模型。
+`ChatResponse.tool_calls` 中每项含调用 ID、工具名、参数及可选的 Provider 附加数据。
+插件可以自行执行工具，再通过后续请求的 `messages` 传入助手的工具调用和对应结果。
+`ProviderInfo` 包含 ID、类型和模型名等公开字段。
 
 `current_provider` 和 `list_providers` 只返回插件已获得对应模型 capability 的 Provider 类型。
 

@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
+from astrbot_sdk.conversations import Message
 from astrbot_sdk.llm import ChatChunk, ChatResponse, ProviderInfo, ProviderKind
 from astrbot_sdk.runtime import StdioPluginClient
 from tests.test_conversations import make_context, make_event, write_plugin
@@ -38,11 +39,20 @@ async def test_llm_service_routes_operations() -> None:
     )
     assert await ctx.llm.current_provider(ProviderKind.CHAT) == info
     assert await ctx.llm.list_providers(ProviderKind.CHAT) == [info]
-    response = await ctx.llm.generate("hello", system_prompt="be brief")
+    history = Message(role="assistant", content="previous reply")
+    response = await ctx.llm.generate(
+        "hello",
+        messages=(history,),
+        chat_provider_id="p1",
+        system_prompt="be brief",
+        tools=("weather",),
+    )
     assert response.content == "hi there"
     assert [op for op, _ in calls] == ["current_provider", "list_providers", "generate"]
-    assert calls[2][1]["messages"][0].content == "hello"
+    assert calls[2][1]["messages"] == [history, Message(role="user", content="hello")]
+    assert calls[2][1]["provider_id"] == "p1"
     assert calls[2][1]["system_prompt"] == "be brief"
+    assert calls[2][1]["tools"] == ("weather",)
 
 
 @pytest.mark.asyncio

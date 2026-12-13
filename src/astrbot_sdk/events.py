@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -79,8 +81,36 @@ class MessageEvent:
     command: CommandInvocation | None = None
     is_wake: bool = False
     _source_token: str | None = field(default=None, repr=False, compare=False)
-    agent_metadata: Mapping[str, JSONValue] = field(default_factory=dict)
+    _extra: dict[str, JSONValue] = field(default_factory=dict, repr=False)
     _message_str: str | None = field(default=None, repr=False)
+    _extra_writes: dict[str, JSONValue] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+
+    def get_extra(self, key: str | None = None, default: Any = None) -> Any:
+        """Read a public extra from this invocation's local event snapshot."""
+        if key is None:
+            return deepcopy({**self._extra, **self._extra_writes})
+        if key in self._extra_writes:
+            return deepcopy(self._extra_writes[key])
+        if key in self._extra:
+            return deepcopy(self._extra[key])
+        return default
+
+    def set_extra(self, key: str, value: JSONValue) -> None:
+        """Queue a public extra to write back after the invocation succeeds."""
+        if not isinstance(key, str):
+            raise TypeError("event extra keys must be strings")
+        try:
+            self._extra_writes[key] = json.loads(json.dumps(value, allow_nan=False))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("event extra values must be JSON serializable") from exc
+
+    @property
+    def agent_metadata(self) -> Mapping[str, JSONValue]:
+        """Read the Agent metadata from the event extras."""
+        metadata = self.get_extra("agent_metadata")
+        return metadata if isinstance(metadata, dict) else {}
 
     @property
     def unified_msg_origin(self) -> str:

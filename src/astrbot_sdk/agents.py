@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import AsyncIterator, Generator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -500,15 +501,28 @@ class AgentService:
         umo: UMO | None = None,
         send_to_user: bool = True,
         source_event: MessageEvent | None = None,
-        session_id: str | None = None,
+        conversation_id: str | None = None,
         metadata: dict[str, JSONValue] | None = None,
+        session_id: str | None = None,
     ) -> AgentRun:
         """Submit a turn to a conversation using its configured Agent.
 
-        An explicit source event must come from an active Host invocation
-        for the target UMO. Otherwise, the current event is used when its
-        UMO matches the target.
+        Omit the UMO to use the source event or the current message. Without
+        a message, the Host can use a Core conversation ID to infer the UMO.
+        An explicit source event must come from an active Host invocation.
+        Use conversation_id in place of the deprecated session_id.
         """
+        if session_id is not None:
+            if conversation_id is not None and conversation_id != session_id:
+                raise InvalidRequest(
+                    "conversation_id and deprecated session_id must match"
+                )
+            warnings.warn(
+                "session_id is deprecated. Use conversation_id instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            conversation_id = session_id
         target = umo
         if target is None:
             target = (
@@ -516,8 +530,10 @@ class AgentService:
                 if source_event is not None
                 else self._ctx._ambient_umo()
             )
-        if target is None:
-            raise InvalidRequest("agent.run requires a target UMO")
+        if target is None and conversation_id is None:
+            raise InvalidRequest(
+                "agent.run requires a UMO, source event, or conversation ID"
+            )
         if source_event is not None:
             if not source_event._source_token:
                 raise InvalidRequest("source event must come from the Host")
@@ -538,7 +554,7 @@ class AgentService:
                 "umo": target,
                 "input_message": tuple(input_message),
                 "send_to_user": send_to_user,
-                "session_id": session_id,
+                "session_id": conversation_id,
                 "metadata": metadata,
                 "source_event_id": source_id,
             },
