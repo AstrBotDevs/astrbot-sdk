@@ -194,7 +194,7 @@ class StdioPluginServer:
         )
         self._invocations: dict[
             str,
-            tuple[asyncio.Task[None], asyncio.Queue[AckFrame]],
+            tuple[asyncio.Task[None], asyncio.Queue[int]],
         ] = {}
         self._capability_streams: dict[
             str,
@@ -231,17 +231,12 @@ class StdioPluginServer:
                             raise InvalidRequest("Runner is not initialized")
                         if frame.id in self._invocations:
                             raise InvalidRequest(f"duplicate invocation id: {frame.id}")
-                        acknowledgements: asyncio.Queue[AckFrame] = asyncio.Queue()
+                        acknowledgements: asyncio.Queue[int] = asyncio.Queue()
                         task = asyncio.create_task(
                             self._run_stream_invocation(frame, acknowledgements)
                             if any(
                                 key in frame.params
-                                for key in (
-                                    "web",
-                                    "views",
-                                    "message_stream",
-                                    "outbound",
-                                )
+                                for key in ("web", "views", "outbound")
                             )
                             else self._run_invocation(frame, acknowledgements)
                         )
@@ -251,7 +246,7 @@ class StdioPluginServer:
                     elif isinstance(frame, AckFrame):
                         invocation = self._invocations.get(frame.id)
                         if invocation is not None:
-                            invocation[1].put_nowait(frame)
+                            invocation[1].put_nowait(frame.sequence)
                     elif isinstance(frame, CancelFrame):
                         invocation = self._invocations.get(frame.id)
                         if invocation is not None:
@@ -548,7 +543,7 @@ class StdioPluginServer:
     async def _run_stream_invocation(
         self,
         frame: RequestFrame,
-        acknowledgements: asyncio.Queue[AckFrame],
+        acknowledgements: asyncio.Queue[int],
     ) -> None:
         """Stream web responses, view files or message chains with backpressure.
 
@@ -556,44 +551,11 @@ class StdioPluginServer:
         acknowledged by the Host before the next is produced, so slow
         clients throttle the plugin's generator (SSE, large files).
         """
-        event = None
-        sequence = 0
-
-        async def incoming() -> AsyncIterator[MessageChain]:
-            nonlocal sequence
-            while True:
-                sequence += 1
-                await self._send(
-                    YieldFrame(id=frame.id, sequence=sequence, result={"pull": True})
-                )
-                ack = await acknowledgements.get()
-                if ack.sequence != sequence:
-                    raise InvalidRequest("Stream pull sequence does not match")
-                if ack.chunk is None:
-                    return
-                chunk = decode_value(ack.chunk)
-                if not isinstance(chunk, MessageChain):
-                    raise InvalidRequest("Expected a message chain")
-                yield chunk
-
         try:
             if self.loaded_plugin is None:
                 raise InvalidRequest("Runner is not initialized")
             ctx = self.loaded_plugin.instance.ctx
-            if "message_stream" in frame.params:
-                registration = self.loaded_plugin.get_handler(
-                    frame.params["message_stream"]
-                )
-                event = decode_value(frame.params.get("event"))
-                if (
-                    registration.spec.kind is not HandlerKind.HOOK_MESSAGE_STREAM
-                    or not isinstance(event, MessageEvent)
-                ):
-                    raise InvalidRequest("Invalid message stream invocation")
-                ctx._bind_ambient_event(event)
-                ctx._bind_ambient_umo(event.umo)
-                stream = registration.handler(event, incoming())
-            elif "outbound" in frame.params:
+            if "outbound" in frame.params:
                 stream = ctx.messages._outbound.pop(frame.params["outbound"])
             elif frame.params.get("views") is not None:
                 views_params = frame.params["views"]
@@ -614,9 +576,10 @@ class StdioPluginServer:
                 if not isinstance(request, WebRequestInfo):
                     raise InvalidRequest("web request must be a WebRequestInfo")
                 stream = self.loaded_plugin.invoke_web(request)
+            sequence = 0
             async with contextlib.aclosing(stream):
                 async for item in stream:
-                    if event is not None or "outbound" in frame.params:
+                    if "outbound" in frame.params:
                         if not isinstance(item, MessageChain):
                             raise InvalidRequest(
                                 "Message stream must yield MessageChain"
@@ -628,17 +591,11 @@ class StdioPluginServer:
                             id=frame.id, sequence=sequence, result=encode_value(item)
                         )
                     )
-                    if (await acknowledgements.get()).sequence != sequence:
+                    if await acknowledgements.get() != sequence:
                         raise InvalidRequest(
                             "Stream acknowledgement sequence does not match"
                         )
-            await self._send(
-                ResponseFrame(
-                    id=frame.id,
-                    result=None,
-                    event_extra=event._extra_writes if event else None,
-                )
-            )
+            await self._send(ResponseFrame(id=frame.id, result=None))
         except asyncio.CancelledError:
             await self._send(
                 ErrorFrame(
@@ -659,7 +616,7 @@ class StdioPluginServer:
     async def _run_invocation(
         self,
         frame: RequestFrame,
-        acknowledgements: asyncio.Queue[AckFrame],
+        acknowledgements: asyncio.Queue[int],
     ) -> None:
         """Invoke a handler and suspend after each yielded result.
 
@@ -701,7 +658,7 @@ class StdioPluginServer:
                 )
                 if stopped:
                     return  # A stop yield is terminal and needs no acknowledgement.
-                acknowledged_sequence = (await acknowledgements.get()).sequence
+                acknowledged_sequence = await acknowledgements.get()
                 if acknowledged_sequence != sequence:
                     raise InvalidRequest(
                         "yield acknowledgement sequence does not match"

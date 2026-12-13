@@ -400,9 +400,6 @@ class StdioPluginClient:
     async def _invoke_stream(
         self,
         params: Mapping[str, Any],
-        *,
-        source: AsyncIterator[Any] | None = None,
-        event: MessageEvent | None = None,
     ) -> AsyncIterator[Any]:
         """Run one streaming invocation and yield decoded items."""
         if not self.is_running:
@@ -428,31 +425,15 @@ class StdioPluginClient:
                     expected_sequence += 1
                     if frame.sequence != expected_sequence:
                         raise InvalidRequest("remote yield sequence does not match")
-                    chunk = None
-                    if source is not None and frame.result == {"pull": True}:
-                        async for item in source:
-                            if isinstance(item, MessageChain):
-                                chunk = encode_value(item)
-                                break
-                            yield item
-                    else:
-                        result = decode_value(frame.result)
-                        if (
-                            source is not None or "outbound" in params
-                        ) and not isinstance(result, MessageChain):
-                            raise InvalidRequest("Expected a message chain")
-                        yield result
+                    result = decode_value(frame.result)
+                    if "outbound" in params and not isinstance(result, MessageChain):
+                        raise InvalidRequest("Expected a message chain")
+                    yield result
                     await self._send(
-                        AckFrame(
-                            id=invocation_id,
-                            sequence=frame.sequence,
-                            chunk=chunk,
-                        )
+                        AckFrame(id=invocation_id, sequence=frame.sequence)
                     )
                 elif isinstance(frame, ResponseFrame):
                     completed = True
-                    if event is not None and frame.event_extra:
-                        event._extra_writes.update(frame.event_extra)
                     return
                 elif isinstance(frame, ErrorFrame):
                     completed = True
@@ -466,16 +447,6 @@ class StdioPluginClient:
             if not completed and self.is_running:
                 with contextlib.suppress(HostUnavailable):
                     await self._send(CancelFrame(id=invocation_id))
-
-    def invoke_message_stream(
-        self, handler_id: str, event: MessageEvent, source: AsyncIterator[Any]
-    ) -> AsyncIterator[Any]:
-        """Pull input in the caller's task and keep platform control chunks local."""
-        return self._invoke_stream(
-            {"message_stream": handler_id, "event": encode_value(event)},
-            source=source,
-            event=event,
-        )
 
     def outbound_stream(self, token: str) -> AsyncIterator[MessageChain]:
         """Consume a Runner-owned outbound stream with backpressure."""

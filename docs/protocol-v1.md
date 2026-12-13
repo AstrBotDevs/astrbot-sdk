@@ -212,10 +212,8 @@ Runner 此时暂停生成器。Host 完成对应的下游 Pipeline 后发送：
 `service.call` 的 `require` 返回带注册代次的描述；`call` 时 Host 再检查代次和方法。
 Host 用 `invoke_service` 将参数或组件通知送至 Runner。两端复用协议值编码，无需插件自行转换。
 
-`invoke` 带 `message_stream` 时，Runner 用 `yield` 的 `{"pull": true}` 请求下一块，
-Host 的同序号 `ack.chunk` 携带编码后的消息链，缺省表示输入结束。普通输出仍逐块等待 `ack`。
 `message.send` 的 `send_streaming` 使用当前事件临时引用，Host 通过 `invoke.outbound` 消费一次性流。
-取消时关闭生成器，只有正常结束才提交事件附加字段。
+消费端逐块发送 `ack`，取消时关闭生成器。
 
 ## DTO
 

@@ -30,7 +30,6 @@ class HandlerKind(StrEnum):
     HOOK_TOOL_CALL = "hook.tool_call"
     HOOK_TOOL_RESULT = "hook.tool_result"
     HOOK_MESSAGE_RESULT = "hook.message_result"
-    HOOK_MESSAGE_STREAM = "hook.message_stream"
     HOOK_MESSAGE_SENT = "hook.message_sent"
     HOOK_AGENT_START = "hook.agent_start"
     HOOK_AGENT_END = "hook.agent_end"
@@ -63,7 +62,6 @@ _HOOK_KINDS = frozenset(
         HandlerKind.HOOK_TOOL_CALL,
         HandlerKind.HOOK_TOOL_RESULT,
         HandlerKind.HOOK_MESSAGE_RESULT,
-        HandlerKind.HOOK_MESSAGE_STREAM,
         HandlerKind.HOOK_MESSAGE_SENT,
         HandlerKind.HOOK_AGENT_START,
         HandlerKind.HOOK_AGENT_END,
@@ -170,12 +168,7 @@ def _attach_handler_spec[HandlerT: Callable[..., Any]](
             )
     if spec.kind is HandlerKind.TOOL and inspect.isasyncgenfunction(handler):
         raise InvalidHandlerSignature("tool handler cannot be an async generator")
-    if spec.kind is HandlerKind.HOOK_MESSAGE_STREAM:
-        if not inspect.isasyncgenfunction(handler) or len(parameters) != 3:
-            raise InvalidHandlerSignature(
-                "message_stream requires an async generator taking self, event, stream"
-            )
-    elif spec.kind in _HOOK_KINDS and inspect.isasyncgenfunction(handler):
+    if spec.kind in _HOOK_KINDS and inspect.isasyncgenfunction(handler):
         raise InvalidHandlerSignature("hook handler cannot be an async generator")
 
     setattr(handler, _HANDLER_SPEC_ATTR, spec)
@@ -183,22 +176,6 @@ def _attach_handler_spec[HandlerT: Callable[..., Any]](
 
 
 class _OnNamespace:
-    def message_stream[HandlerT: Callable[..., Any]](
-        self,
-        *,
-        priority: int = 0,
-        id: str | None = None,
-        description: str | None = None,
-    ) -> Callable[[HandlerT], HandlerT]:
-        """Transform outgoing message chains as the adapter consumes them."""
-        spec = _hook_spec(
-            HandlerKind.HOOK_MESSAGE_STREAM,
-            priority=priority,
-            id=id,
-            description=description,
-        )
-        return lambda handler: _attach_handler_spec(handler, spec)
-
     def command[HandlerT: Callable[..., Any]](
         self,
         path: str,

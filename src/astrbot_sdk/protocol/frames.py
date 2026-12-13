@@ -51,7 +51,6 @@ class AckFrame:
 
     id: str
     sequence: int
-    chunk: JSONValue = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,8 +120,6 @@ def encode_frame(frame: ProtocolFrame) -> bytes:
     else:
         raise InvalidRequest(f"unsupported protocol frame: {type(frame)!r}")
 
-    if isinstance(frame, AckFrame) and frame.chunk is not None:
-        data["chunk"] = frame.chunk
     if isinstance(frame, ResponseFrame | YieldFrame) and frame.event_extra:
         data["event_extra"] = frame.event_extra
 
@@ -205,7 +202,7 @@ def decode_frame(data: bytes | str) -> ProtocolFrame:
         sequence = payload.get("sequence")
         if type(sequence) is not int or sequence < 1:
             raise InvalidRequest("ack sequence must be a positive integer")
-        return AckFrame(id=frame_id, sequence=sequence, chunk=payload.get("chunk"))
+        return AckFrame(id=frame_id, sequence=sequence)
     if frame_type == "cancel":
         return CancelFrame(id=frame_id)
     if frame_type == "error":

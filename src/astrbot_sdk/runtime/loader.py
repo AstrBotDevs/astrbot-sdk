@@ -618,11 +618,6 @@ def load_plugin(
     enabled: list[HandlerRegistration] = []
     for registration in registrations:
         capability_id = registration.spec.required_capability
-        if registration.spec.kind is HandlerKind.HOOK_MESSAGE_STREAM:
-            if "message.modify" not in metadata.capabilities.all_ids:
-                raise InvalidPluginDefinition("message_stream requires message.modify")
-            if not grants.has("message.modify"):
-                continue
         if capability_id is None:
             enabled.append(registration)
             continue

@@ -702,11 +702,9 @@ if await ctx.service.probe("acme/search", "lookup"):  # service.call
 装饰组件，在启动时调用 `ctx.service.attach(component)`；`on_services_ready()` 前注入 `component.search`，
 `on_services_lost()` 前移除。两个回调均为异步。
 
-### 流式消息
+### 主动发送流式消息
 
-`@on.message_stream()` 接收 `(event, stream)` 并逐块 `yield MessageChain`，需要 `message.observe` 和 `message.modify`。
-Core 按优先级串联过滤器，推理等平台控制帧留在 Host。文本可能跨块分割，缓存的尾部应在正常读完后输出，
-避免在 `finally` 中投递。当前事件内也可 `await ctx.messages.send_streaming(chunks())`，需要 `message.send`；
+在当前事件内调用 `await ctx.messages.send_streaming(chunks())`，需要 `message.send`；
 `chunks()` 是按需产生消息内容的异步生成器，实际投递取决于适配器的流式支持。
 
 ### Host 版本、模型和视图
