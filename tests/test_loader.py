@@ -158,6 +158,34 @@ class TestPlugin(Plugin):
     assert result.message == MessageChain(Plain("pong"))
 
 
+@pytest.mark.asyncio
+async def test_command_without_event_keeps_ambient_context(tmp_path: Path) -> None:
+    plugin_root = tmp_path / "ambient_command"
+    write_plugin(
+        plugin_root,
+        """
+from astrbot_sdk import Plugin, on
+
+class TestPlugin(Plugin):
+    @on.command("greet")
+    async def greet(self, name: str, times: int = 1):
+        self.seen = self.ctx._ambient_event(), self.ctx._ambient_umo()
+        return name * times
+""",
+    )
+    loaded = load_plugin(plugin_root)
+    event = make_event()
+    replies = [r async for r in loaded.invoke("greet", event, name="hi")]
+    assert replies[0].message.text == "hi"
+    assert loaded.instance.seen == (event, event.umo)
+    assert loaded.instance.ctx._ambient_event() is None
+    assert loaded.instance.ctx._ambient_umo() is None
+
+    replies = [r async for r in loaded.invoke("greet", "ok", 2)]
+    assert replies[0].message.text == "okok"
+    assert loaded.instance.seen == (None, None)
+
+
 def test_relative_imports_are_scoped_to_plugin_namespace(tmp_path: Path) -> None:
     plugin_root = tmp_path / "relative_plugin"
     write_plugin(

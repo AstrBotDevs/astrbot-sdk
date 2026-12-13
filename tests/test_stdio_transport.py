@@ -115,6 +115,88 @@ class TestPlugin(Plugin):
 
 
 @pytest.mark.asyncio
+async def test_stdio_command_event_injection_matches_schema(tmp_path: Path) -> None:
+    plugin_root = tmp_path / "command_args"
+    write_plugin(
+        plugin_root,
+        """
+from __future__ import annotations
+from astrbot_sdk import MessageEvent, Plugin, on
+
+class TestPlugin(Plugin):
+    @on.command("ping")
+    async def ping(self):
+        return "pong"
+
+    @on.command("repeat")
+    async def repeat(self, text: str, *, times: int = 1):
+        yield text * times
+
+    @on.command("who")
+    async def who(self, source: MessageEvent, /):
+        return source.sender.name
+""",
+    )
+    client = StdioPluginClient(plugin_root, python_executable=Path(sys.executable))
+    try:
+        handshake = await client.start()
+        params = {h.id: h.details["params"] for h in handshake.handlers}
+        assert params["ping"] == params["who"] == []
+        assert params["repeat"] == [
+            {"name": "text", "type": "str", "required": True, "default": None},
+            {"name": "times", "type": "int", "required": False, "default": 1},
+        ]
+        for name, kwargs, expected in (
+            ("ping", {}, "pong"),
+            ("repeat", {"text": "go", "times": 2}, "gogo"),
+            ("who", {}, "Moon"),
+        ):
+            replies = [r async for r in client.invoke(name, make_event(), **kwargs)]
+            assert [r.message.text for r in replies] == [expected]
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ("*, event", "positional argument"),
+        ("*, source: MessageEvent", "positional argument"),
+        ("value: str, /", "keyword argument"),
+        ("value: str, event: str", "reserved"),
+        ("event: int", "reserved"),
+        ("value: str, source: MessageEvent", "first handler parameter"),
+        ("value: int = False", "does not match"),
+        ("value: int = 1, *, count: int", "follows a default"),
+        ("handler: str", "reserved"),
+        ("handler_id: str", "reserved"),
+    ],
+)
+async def test_stdio_rejects_invalid_command_signatures(
+    tmp_path: Path, params: str, message: str
+) -> None:
+    plugin_root = tmp_path / "invalid_command"
+    write_plugin(
+        plugin_root,
+        f"""
+from astrbot_sdk import MessageEvent, Plugin, on
+
+class TestPlugin(Plugin):
+    @on.command("bad")
+    async def bad(self, {params}):
+        pass
+""",
+    )
+    client = StdioPluginClient(plugin_root, python_executable=Path(sys.executable))
+    try:
+        with pytest.raises(RemotePluginError, match=message):
+            await client.start()
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
 async def test_stdio_stop_closes_remote_generator_without_ack(
     tmp_path: Path,
 ) -> None:

@@ -17,6 +17,23 @@ SDK 用类型化接口发送 capability 请求。Host 将授权绑定到 Runner 
 进程对本机文件系统和网络的访问由部署环境控制。参见
 [capabilities-v1.md](./capabilities-v1.md)。
 
+## 两种运行时如何接入 Core
+
+`PluginManager` 根据插件声明选择运行时，管理加载顺序、启停和重载。两种运行时共用 Core 的处理器、工具和服务注册表。
+
+| 环节 | 进程内插件 | SDK 插件 |
+| --- | --- | --- |
+| Core 的 `runtime_kind` | `PluginRuntimeKind.IN_PROCESS` | `PluginRuntimeKind.SDK` |
+| SDK 的 `PluginInfo.runtime_mode` | `RuntimeMode.IN_PROCESS` | `RuntimeMode.ISOLATED` |
+| 注册指令 | Core 读取 Python 方法签名 | Runner 在握手中声明路径、参数、默认值和过滤条件 |
+| 匹配消息 | Core 检查过滤条件并转换指令参数 | 同一套 Core 过滤器和参数转换逻辑，匹配后才发 RPC |
+| 执行处理器 | Core 调用插件方法 | Bridge 发送事件快照，Runner 执行方法并返回结果 |
+| 提供服务 | 从协议和实现中取得异步方法 | Bridge 将声明的方法绑定到 Runner RPC |
+
+`ctx.plugins.get()`、`ctx.plugins.list()` 和 `plugin_loaded`、`plugin_unloaded` 钩子都返回或接收同样的 `PluginInfo`。本地 stdio Runner 和远程 WebSocket Runner 的执行模式均为 `RuntimeMode.ISOLATED`。
+
+Core 通过处理器的注册信息确定所属插件，包括交互卡片的归属。服务注册表统一检查服务归属、重复注册和异步方法。插件卸载后，之前获取的服务句柄失效。重新加载后需要重新获取句柄。
+
 ## Transport 与协议
 
 stdio 和 WebSocket 是同一套 RPC 协议的两种 transport。插件 API、消息结构和调用语义不能因 transport 改变。

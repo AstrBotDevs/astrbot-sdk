@@ -88,7 +88,11 @@ class PluginServiceRegistry:
             self._components.append(component)
 
     async def require(
-        self, plugin_id: str, service_id: str, *, timeout: float = 5  # noqa: ASYNC109
+        self,
+        plugin_id: str,
+        service_id: str,
+        *,
+        timeout: float = 5,  # noqa: ASYNC109
     ) -> Any:
         """Acquire a handle valid until the provider stops or restarts."""
         if not math.isfinite(timeout) or timeout < 0:

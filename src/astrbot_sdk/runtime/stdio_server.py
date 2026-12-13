@@ -36,7 +36,11 @@ from ..protocol import (
     encode_result,
     encode_value,
 )
-from ..registration import HandlerKind
+from ..registration import (
+    HandlerKind,
+    HandlerRegistration,
+    _is_message_event_annotation,
+)
 from ..results import Propagation
 from ..services import prepare_outbound_chain
 from ..tools import tool_params_schema
@@ -47,46 +51,7 @@ from .transport import FrameTransport, StdioTransport
 _SUPPORTED_PARAM_TYPES = {"str": str, "int": int, "float": float, "bool": bool}
 
 
-def _is_message_event_annotation(annotation: Any) -> bool:
-    """Check whether one parameter annotation marks the MessageEvent injection.
-
-    Args:
-        annotation: Raw parameter annotation, possibly a postponed string.
-
-    Returns:
-        True when the parameter receives the injected MessageEvent.
-    """
-    if annotation is MessageEvent:
-        return True
-    return isinstance(annotation, str) and annotation.rsplit(".", 1)[-1] == (
-        "MessageEvent"
-    )
-
-
-def _is_event_parameter(param: inspect.Parameter) -> bool:
-    """Check whether one parameter is the MessageEvent injection slot.
-
-    Args:
-        param: Handler signature parameter.
-
-    Returns:
-        True when the parameter receives the injected MessageEvent.
-
-    Raises:
-        InvalidPluginDefinition: The reserved name carries another annotation.
-    """
-    if _is_message_event_annotation(param.annotation):
-        return True
-    if param.name == "event":
-        if param.annotation is inspect.Parameter.empty:
-            return True
-        raise InvalidPluginDefinition(
-            "the 'event' parameter name is reserved for the MessageEvent injection"
-        )
-    return False
-
-
-def _command_params_schema(registration: Any) -> list[dict[str, Any]]:
+def _command_params_schema(registration: HandlerRegistration) -> list[dict[str, Any]]:
     """Build the Host-facing parameter schema for one command handler.
 
     Args:
@@ -96,24 +61,37 @@ def _command_params_schema(registration: Any) -> list[dict[str, Any]]:
         Ordered parameter schema entries for the protocol handshake.
 
     Raises:
-        InvalidPluginDefinition: A user parameter uses an unsupported type.
+        InvalidPluginDefinition: The signature cannot be forwarded by the Host.
     """
-    parameters = list(inspect.signature(registration.handler).parameters.values())
-    # registration.handler is a bound method, so self is usually already
-    # omitted; skip it only when it is still present.
-    if parameters and parameters[0].name == "self":
-        parameters = parameters[1:]
-    user_params = parameters
-    if user_params and _is_event_parameter(user_params[0]):
-        user_params = user_params[1:]
+    signature = registration.spec._command_signature
+    assert signature is not None
+    if signature.event is not None and signature.event.kind not in (
+        inspect.Parameter.POSITIONAL_ONLY,
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+    ):
+        raise InvalidPluginDefinition(
+            "the MessageEvent injection must accept a positional argument"
+        )
 
     schema: list[dict[str, Any]] = []
-    for param in user_params:
+    for param in signature.params:
+        if param.name == "event":
+            raise InvalidPluginDefinition(
+                "the 'event' parameter name is reserved for the MessageEvent injection"
+            )
         if param.kind in (
             inspect.Parameter.VAR_KEYWORD,
             inspect.Parameter.VAR_POSITIONAL,
         ):
             continue
+        if param.kind is inspect.Parameter.POSITIONAL_ONLY:
+            raise InvalidPluginDefinition(
+                f"command parameter {param.name!r} must accept a keyword argument"
+            )
+        if param.name in {"handler", "handler_id"}:
+            raise InvalidPluginDefinition(
+                f"the parameter name {param.name!r} is reserved for command forwarding"
+            )
         if _is_message_event_annotation(param.annotation):
             raise InvalidPluginDefinition(
                 "the MessageEvent injection must be the first handler parameter"
@@ -126,6 +104,10 @@ def _command_params_schema(registration: Any) -> list[dict[str, Any]]:
             param_type = _SUPPORTED_PARAM_TYPES.get(annotation)
 
         has_default = param.default is not inspect.Parameter.empty
+        if not has_default and schema and not schema[-1]["required"]:
+            raise InvalidPluginDefinition(
+                f"required command parameter {param.name!r} follows a default"
+            )
         if param_type is None and has_default:
             default_type = type(param.default)
             if default_type in _SUPPORTED_PARAM_TYPES.values():
@@ -135,7 +117,10 @@ def _command_params_schema(registration: Any) -> list[dict[str, Any]]:
                 f"command parameter {param.name!r} of handler {registration.id!r} "
                 "must use str, int, float or bool"
             )
-        if has_default and not isinstance(param.default, param_type):
+        if has_default and (
+            not isinstance(param.default, param_type)
+            or (param_type is int and isinstance(param.default, bool))
+        ):
             raise InvalidPluginDefinition(
                 f"default of command parameter {param.name!r} does not match "
                 f"its {param_type.__name__} annotation"

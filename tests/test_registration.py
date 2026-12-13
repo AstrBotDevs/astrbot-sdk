@@ -15,7 +15,7 @@ from astrbot_sdk.registration import HandlerKind, discover_handlers
 
 def test_command_registration_is_static_and_uses_docstring() -> None:
     class TestPlugin(Plugin[None]):
-        @on.command("math   add", aliases={"sum"}, priority=5)
+        @on.command("math   add", aliases={"math sum"}, priority=5)
         async def add(self, left: int, right: int) -> int:
             """Add two integers.
 
@@ -28,9 +28,15 @@ def test_command_registration_is_static_and_uses_docstring() -> None:
     assert registration.id == "add"
     assert registration.spec.kind is HandlerKind.COMMAND
     assert registration.spec.path == "math add"
-    assert registration.spec.aliases == ("sum",)
+    assert registration.spec.aliases == ("math sum",)
     assert registration.spec.description == "Add two integers."
     assert registration.spec.priority == 5
+
+
+@pytest.mark.parametrize("alias", ["sum", "calc sum"])
+def test_grouped_command_alias_requires_the_full_parent_path(alias: str) -> None:
+    with pytest.raises(InvalidPluginDefinition, match="parent path"):
+        on.command("math add", aliases=(alias,))
 
 
 def test_message_registration_serializes_compiled_regex() -> None:

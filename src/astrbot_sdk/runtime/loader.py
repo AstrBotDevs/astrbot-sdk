@@ -521,6 +521,15 @@ class LoadedPlugin:
             (arg for arg in args if isinstance(arg, MessageEvent)),
             None,
         )
+        # The Host always sends the triggering event for ambient context.
+        signature = registration.spec._command_signature
+        if (
+            signature is not None
+            and signature.event is None
+            and args
+            and isinstance(args[0], MessageEvent)
+        ):
+            args = args[1:]
         umo = event.umo if event is not None else None
         token = self.instance.ctx._bind_ambient_umo(umo) if umo is not None else None
         event_token = (

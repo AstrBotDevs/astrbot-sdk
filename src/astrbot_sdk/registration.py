@@ -3,7 +3,7 @@ from __future__ import annotations
 import inspect
 import re
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any
 
@@ -13,7 +13,7 @@ from .errors import (
     InvalidHandlerSignature,
     InvalidPluginDefinition,
 )
-from .events import MessageType, SenderRole
+from .events import MessageEvent, MessageType, SenderRole
 
 _HANDLER_SPEC_ATTR = "__astrbot_handler_spec__"
 _HANDLER_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -96,6 +96,9 @@ class HandlerSpec:
     regex: str | None = None
     regex_flags: int = 0
     action_id: str | None = None
+    _command_signature: _CommandSignature | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
 
     @property
     def required_capability(self) -> str | None:
@@ -114,11 +117,35 @@ class HandlerSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class _CommandSignature:
+    """Keep the event injection decision and Host-visible parameters together."""
+
+    event: inspect.Parameter | None
+    params: tuple[inspect.Parameter, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class HandlerRegistration:
     id: str
     method_name: str
     spec: HandlerSpec
     handler: Callable[..., Any]
+
+
+def _is_message_event_annotation(annotation: Any) -> bool:
+    """Check whether one parameter annotation marks the MessageEvent injection.
+
+    Args:
+        annotation: Raw parameter annotation, possibly a postponed string.
+
+    Returns:
+        True when the parameter receives the injected MessageEvent.
+    """
+    if annotation is MessageEvent:
+        return True
+    return isinstance(annotation, str) and annotation.rsplit(".", 1)[-1] == (
+        "MessageEvent"
+    )
 
 
 def _normalize_command_path(path: str) -> str:
@@ -156,6 +183,18 @@ def _attach_handler_spec[HandlerT: Callable[..., Any]](
         raise InvalidHandlerSignature(
             f"{handler.__qualname__} must be an instance method"
         )
+    if spec.kind is HandlerKind.COMMAND:
+        params = parameters[1:]
+        event = None
+        if params and (
+            _is_message_event_annotation(params[0].annotation)
+            or (
+                params[0].name == "event"
+                and params[0].annotation is inspect.Parameter.empty
+            )
+        ):
+            event, params = params[0], params[1:]
+        spec = replace(spec, _command_signature=_CommandSignature(event, params))
     if spec.kind in _LIFECYCLE_KINDS:
         if inspect.isasyncgenfunction(handler):
             raise InvalidHandlerSignature(
@@ -190,6 +229,11 @@ class _OnNamespace:
     ) -> Callable[[HandlerT], HandlerT]:
         normalized_path = _normalize_command_path(path)
         normalized_aliases = tuple(_normalize_command_path(alias) for alias in aliases)
+        parent = normalized_path.rpartition(" ")[0]
+        if any(alias.rpartition(" ")[0] != parent for alias in normalized_aliases):
+            raise InvalidPluginDefinition(
+                f"aliases must share the parent path of {normalized_path!r}"
+            )
         if len(set(normalized_aliases)) != len(normalized_aliases):
             raise InvalidPluginDefinition("command aliases cannot contain duplicates")
         _validate_handler_id(id)
@@ -567,21 +611,7 @@ def discover_handlers(plugin: object) -> tuple[HandlerRegistration, ...]:
         ids.add(handler_id)
 
         description = spec.description or _description_for(raw_handler)
-        resolved_spec = HandlerSpec(
-            kind=spec.kind,
-            id=handler_id,
-            description=description,
-            priority=spec.priority,
-            path=spec.path,
-            aliases=spec.aliases,
-            message_types=spec.message_types,
-            platforms=spec.platforms,
-            roles=spec.roles,
-            regex=spec.regex,
-            regex_flags=spec.regex_flags,
-            action_id=spec.action_id,
-            tool_name=spec.tool_name,
-        )
+        resolved_spec = replace(spec, id=handler_id, description=description)
         registrations.append(
             HandlerRegistration(
                 id=handler_id,

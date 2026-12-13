@@ -167,17 +167,17 @@ on.command(
 )
 ```
 
-`path` 是由空格分隔的完整指令路径：
+指令组直接写在 `path` 中，每一级用空格分隔。别名也写完整路径，且必须与原指令共用父路径。下面的写法会匹配 `team jobs add` 和 `team jobs plus`，不会单独匹配 `jobs add`。
 
 ```python
-@on.command("math add")
-async def add(self, event: MessageEvent, a: int, b: int):
-    yield str(a + b)
+@on.command("team jobs add", aliases=("team jobs plus",))
+async def add(self, event: MessageEvent, left: int, right: int = 2):
+    yield event.reply(str(left + right))
 ```
 
-Host 根据完整路径自动构建 command tree。无需声明只包含 `pass` 的 command group。`aliases` 同样使用完整路径。
+Runner 在注册时读取方法签名，握手时把按顺序排列的业务参数交给 Host。Host 完成匹配与参数转换，再调用插件。通过别名触发时，`event.command.path` 仍为注册路径，`event.command.arguments` 包含转换后的参数和补齐的默认值。
 
-command 参数由 Host 根据方法签名解析。`MessageEvent` 是注入参数，不计入用户参数；不需要事件信息时可以省略：
+`MessageEvent` 是可选的注入参数。需要时把它写在 `self` 后的第一个位置，可以写作 `event` 或带 `MessageEvent` 注解的其他名称。省略时，使用 `ctx` 的服务仍能获得本次调用的会话信息。
 
 ```python
 @on.command("ping")
@@ -185,30 +185,11 @@ async def ping(self) -> str:
     return "pong"
 ```
 
-第一阶段支持：
-
-- `str`、`int`、`float`、`bool`；
-- `Enum` 和 `Literal`；
-- `T | None`；
-- 带默认值的可选参数；
-- 最后一个参数使用 `Annotated[str, Rest()]` 接收剩余文本。
-
-```python
-from typing import Annotated
-
-from astrbot_sdk.commands import Rest
-
-
-@on.command("ask")
-async def ask(
-    self,
-    event: MessageEvent,
-    prompt: Annotated[str, Rest()],
-):
-    ...
-```
-
-解析失败时 Host 返回统一参数错误，插件 handler 不会被调用。command 由用户明确调用，不需要 `message.receive`。
+- 业务参数支持 `str`、`int`、`float` 和 `bool`。可选参数提供同类型的默认值，放在必填参数之后。未写注解时，Runner 会尝试从默认值推断类型。
+- 布尔值接受 `true`、`yes`、`1` 和 `false`、`no`、`0`，忽略大小写。
+- 业务参数按关键字传入。请避开 `event`、`handler` 和 `handler_id` 这些保留名称。
+- `message_types`、`platforms` 和 `roles` 与下方消息监听器使用相同的匹配规则。管理员可以通过指令管理覆盖指令权限。
+- 解析失败时 Host 返回参数错误，插件 handler 不会被调用。用户明确调用的指令无需 `message.receive`。
 
 ## Message Handler
 
@@ -243,6 +224,7 @@ async def weather_message(self, event: MessageEvent):
 - 不同参数之间是 AND 关系。
 - 同一个 collection 内是 OR 关系。
 - 空 collection 表示不限制该字段。
+- `roles` 只匹配列出的发送者角色。`SenderRole.MEMBER` 不包含管理员。角色不匹配时，其他监听器仍可处理这条消息。
 - 没有任何条件时接收所有普通平台消息。
 - `platforms` 使用适配器类型字符串，不使用用户配置的实例 ID。
 - `regex` 由 Host 对 `event.message_str.strip()` 执行。

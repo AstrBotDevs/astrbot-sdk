@@ -237,8 +237,9 @@ def build_stage_dto(stage: str, payload: Any) -> Any:
     elif stage == "plugin_error":
         return PluginError(**payload)
     elif stage in {"plugin_loaded", "plugin_unloaded"}:
-        from .context import PluginInfo
+        from .context import PluginInfo, RuntimeMode
 
+        payload["runtime_mode"] = RuntimeMode(payload["runtime_mode"])
         return PluginInfo(**payload)
     else:
         return None

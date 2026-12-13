@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from astrbot_sdk.context import PluginInfo, RuntimeMode
 from astrbot_sdk.hooks import (
     HookWriteError,
     LLMRequest,
@@ -63,6 +64,22 @@ def test_undeclared_field_fails_fast() -> None:
 def test_observe_only_stages_have_no_dto() -> None:
     assert build_stage_dto("message_sent", {}) is None
     assert build_stage_dto("agent_start", {}) is None
+
+
+@pytest.mark.parametrize("stage", ["plugin_loaded", "plugin_unloaded"])
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [("isolated", RuntimeMode.ISOLATED), ("in_process", RuntimeMode.IN_PROCESS)],
+)
+def test_plugin_hook_decodes_runtime_mode(
+    stage: str, mode: str, expected: RuntimeMode
+) -> None:
+    dto = build_stage_dto(
+        stage,
+        {"id": "demo", "name": "Demo", "version": "1.0", "runtime_mode": mode},
+    )
+    assert isinstance(dto, PluginInfo)
+    assert dto.runtime_mode is expected
 
 
 def test_chain_assignment_encodes_segments() -> None:
