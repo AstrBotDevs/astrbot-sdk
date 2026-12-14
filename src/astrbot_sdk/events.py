@@ -9,10 +9,10 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from .message_components import ButtonInteraction, MessageSegment, UIInteraction
-from .messages import MessageChain, MessageLike
+from .message_components import ButtonInteraction, UIInteraction
+from .messages import MessageChain, MessageLike, to_message_chain
 from .protocol_registry import JSONValue
-from .results import EventResult, MessageResult, Propagation, message_result
+from .results import EventResult, MessageResult, Propagation
 
 if TYPE_CHECKING:
     from .chatui import ViewResult
@@ -45,15 +45,29 @@ class UMO:
 
 
 @dataclass(frozen=True, slots=True)
-class MessageRef:
-    id: str
-
-
-@dataclass(frozen=True, slots=True)
 class Sender:
     id: str
     name: str
+
+
+@dataclass(frozen=True, slots=True)
+class IncomingMessage:
+    """Message snapshot, including the sender's effective role for this event."""
+
+    id: str
+    chain: MessageChain
+    sender: Sender
+    timestamp: datetime
+    type: MessageType
     role: SenderRole = SenderRole.MEMBER
+
+
+@dataclass(frozen=True, slots=True)
+class PlatformInfo:
+    """Platform instance ID and adapter type, without access to the client."""
+
+    id: str
+    type: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,13 +85,11 @@ class CommandInvocation:
 
 @dataclass(frozen=True, slots=True)
 class MessageEvent:
-    id: str
+    """One incoming message with its routing and invocation context."""
+
     umo: UMO
-    platform_type: str
-    message_ref: MessageRef
-    message: MessageChain
-    sender: Sender
-    timestamp: datetime
+    message: IncomingMessage
+    platform: PlatformInfo
     command: CommandInvocation | None = None
     is_wake: bool = False
     _source_token: str | None = field(default=None, repr=False, compare=False)
@@ -106,61 +118,11 @@ class MessageEvent:
         except (TypeError, ValueError) as exc:
             raise ValueError("event extra values must be JSON serializable") from exc
 
-    @property
-    def agent_metadata(self) -> Mapping[str, JSONValue]:
-        """Read the Agent metadata from the event extras."""
-        metadata = self.get_extra("agent_metadata")
-        return metadata if isinstance(metadata, dict) else {}
-
-    @property
-    def unified_msg_origin(self) -> str:
-        """Return the Core-style session address."""
-        return str(self.umo)
-
-    @property
-    def text(self) -> str:
-        return self.message.text
-
-    @property
-    def message_str(self) -> str:
-        """Return the text captured from the Core event."""
-        return self.text if self._message_str is None else self._message_str
-
-    @property
-    def role(self) -> str:
-        return self.sender.role.value
-
-    @property
-    def is_private(self) -> bool:
-        return self.umo.message_type is MessageType.PRIVATE
-
-    @property
-    def is_group(self) -> bool:
-        return self.umo.message_type is MessageType.GROUP
-
     def get_message_str(self) -> str:
-        return self.message_str
-
-    def get_messages(self) -> list[MessageSegment]:
-        return list(self.message)
-
-    def get_sender_id(self) -> str:
-        return self.sender.id
-
-    def get_sender_name(self) -> str:
-        return self.sender.name
-
-    def is_private_chat(self) -> bool:
-        return self.is_private
-
-    def get_message_type(self) -> MessageType:
-        return self.umo.message_type
-
-    def get_platform_name(self) -> str:
-        return self.platform_type
-
-    def get_platform_id(self) -> str:
-        return self.umo.platform_id
+        """Return Core's processed text, with the raw chain as a local fallback."""
+        return (
+            self.message.chain.text if self._message_str is None else self._message_str
+        )
 
     def reply(
         self,
@@ -169,16 +131,25 @@ class MessageEvent:
         quote: bool = False,
         propagation: Propagation = Propagation.CONTINUE,
     ) -> MessageResult:
-        return message_result(content, quote=quote, propagation=propagation)
+        """Build a reply for the current message pipeline."""
+        return MessageResult(
+            message=to_message_chain(content), quote=quote, propagation=propagation
+        )
 
     def get_button_interaction(self) -> ButtonInteraction | None:
         return next(
-            (part for part in self.message if isinstance(part, ButtonInteraction)), None
+            (
+                part
+                for part in self.message.chain
+                if isinstance(part, ButtonInteraction)
+            ),
+            None,
         )
 
     def get_ui_interaction(self) -> UIInteraction | None:
         return next(
-            (part for part in self.message if isinstance(part, UIInteraction)), None
+            (part for part in self.message.chain if isinstance(part, UIInteraction)),
+            None,
         )
 
     def view_result(

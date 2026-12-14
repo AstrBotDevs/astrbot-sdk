@@ -36,9 +36,11 @@ HostCapabilityStreamInvoker = Callable[
 ]
 
 
-class RuntimeMode(StrEnum):
-    ISOLATED = "isolated"
+class PluginRuntimeKind(StrEnum):
+    """Runtime responsible for a plugin, independent of its transport."""
+
     IN_PROCESS = "in_process"
+    SDK = "sdk"
 
 
 @register_protocol_dataclass
@@ -47,7 +49,7 @@ class PluginInfo:
     id: str
     name: str
     version: str
-    runtime_mode: RuntimeMode
+    runtime_kind: PluginRuntimeKind
     author: str | None = None
     desc: str | None = None
     activated: bool = True
@@ -111,8 +113,6 @@ class PluginContext[ConfigT]:
             "get",
             {"umo": umo if umo is not None else self._ambient_umo()},
         )
-
-    locale = get_locale
 
     def _register_dynamic_tool(
         self,

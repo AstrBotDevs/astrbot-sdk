@@ -14,9 +14,16 @@ import yaml
 
 from astrbot_sdk.assets import AssetRef
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-from astrbot_sdk.context import PluginContext, PluginInfo, RuntimeMode
+from astrbot_sdk.context import PluginContext, PluginInfo, PluginRuntimeKind
 from astrbot_sdk.errors import InvalidRequest
-from astrbot_sdk.events import UMO, MessageEvent, MessageRef, MessageType, Sender
+from astrbot_sdk.events import (
+    UMO,
+    IncomingMessage,
+    MessageEvent,
+    MessageType,
+    PlatformInfo,
+    Sender,
+)
 from astrbot_sdk.message_components import (
     Face,
     Forward,
@@ -34,13 +41,15 @@ from astrbot_sdk.services import prepare_outbound_chain
 
 def make_event() -> MessageEvent:
     return MessageEvent(
-        id="event-1",
         umo=UMO("platform-1", MessageType.PRIVATE, "user-1"),
-        platform_type="webchat",
-        message_ref=MessageRef("message-1"),
-        message=MessageChain(Plain("/pic")),
-        sender=Sender("user-1", "Moon"),
-        timestamp=datetime.now(UTC),
+        platform=PlatformInfo("platform-1", "webchat"),
+        message=IncomingMessage(
+            id="message-1",
+            chain=MessageChain(Plain("/pic")),
+            sender=Sender("user-1", "Moon"),
+            timestamp=datetime.now(UTC),
+            type=MessageType.PRIVATE,
+        ),
     )
 
 
@@ -74,7 +83,7 @@ def make_assets(grants=("assets.transfer",), invoker=None):
             id="test/plugin",
             name="plugin",
             version="1.0.0",
-            runtime_mode=RuntimeMode.ISOLATED,
+            runtime_kind=PluginRuntimeKind.SDK,
         ),
         config={},
         logger=logging.getLogger("test"),
@@ -275,10 +284,10 @@ async def test_runner_auto_uploads_bytes_before_yield(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 from astrbot_sdk.message_components import Image
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("pic")
     async def pic(self, event: MessageEvent):
         yield event.reply(Image.from_bytes(b"fake-png", media_type="image/png"))

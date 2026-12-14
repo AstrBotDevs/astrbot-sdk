@@ -10,13 +10,15 @@ from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from ..assets import AssetRef
 from ..chatui import ViewResult
+from ..context import PluginInfo, PluginRuntimeKind
 from ..errors import InvalidRequest
 from ..events import (
     UMO,
     CommandInvocation,
+    IncomingMessage,
     MessageEvent,
-    MessageRef,
     MessageType,
+    PlatformInfo,
     Sender,
     SenderRole,
 )
@@ -138,6 +140,12 @@ def _decode_dataclass(cls: type, payload: Any) -> Any:
     """
     if not isinstance(payload, dict):
         raise InvalidRequest(f"{cls.__name__} payload must be an object")
+    if cls is PluginInfo and "runtime_kind" not in payload:
+        # Protocol v1 predates the public runtime_kind spelling.
+        mode = payload.get("runtime_mode")
+        if mode not in ("in_process", "isolated"):
+            raise InvalidRequest("invalid PluginInfo runtime mode")
+        payload = {**payload, "runtime_kind": "sdk" if mode == "isolated" else mode}
     hints = get_type_hints(cls)
     kwargs: dict[str, Any] = {}
     for field in fields(cls):
@@ -200,16 +208,20 @@ def encode_value(value: Any, *, allow_unknown: bool = False) -> JSONValue:
         and not isinstance(value, type)
         and type(value).__name__ in _PROTOCOL_DATACLASSES
     ):
-        return {
-            "$type": type(value).__name__,
-            "value": {
-                field.name: encode_value(
-                    getattr(value, field.name),
-                    allow_unknown=allow_unknown,
-                )
-                for field in fields(value)
-            },
+        payload = {
+            field.name: encode_value(
+                getattr(value, field.name),
+                allow_unknown=allow_unknown,
+            )
+            for field in fields(value)
         }
+        if isinstance(value, PluginInfo):
+            # Older v1 Runners require this field for both inspection and hooks.
+            kind = payload.pop("runtime_kind")
+            payload["runtime_mode"] = (
+                "isolated" if kind == PluginRuntimeKind.SDK else kind
+            )
+        return {"$type": type(value).__name__, "value": payload}
     if isinstance(value, MessageChain):
         return {
             "$type": "MessageChain",
@@ -292,23 +304,27 @@ def encode_message_event(event: MessageEvent) -> dict[str, JSONValue]:
             "path": event.command.path,
             "arguments": encode_value(event.command.arguments),
         }
+    # Protocol v1 keeps its flat snapshot so Hosts and Runners can upgrade separately.
+    message = event.message
     return {
-        "id": event.id,
+        "id": message.id,
         "umo": {
             "platform_id": event.umo.platform_id,
             "message_type": event.umo.message_type.value,
             "session_id": event.umo.session_id,
         },
-        "platform_type": event.platform_type,
-        "message_ref": {"id": event.message_ref.id},
-        "message": encode_message_chain(event.message, allow_unknown=True),
+        "platform_type": event.platform.type,
+        "platform_id": event.platform.id,
+        "message_type": message.type.value,
+        "message_ref": {"id": message.id},
+        "message": encode_message_chain(message.chain, allow_unknown=True),
         "message_str": event._message_str,
         "sender": {
-            "id": event.sender.id,
-            "name": event.sender.name,
-            "role": event.sender.role.value,
+            "id": message.sender.id,
+            "name": message.sender.name,
+            "role": message.role.value,
         },
-        "timestamp": event.timestamp.isoformat(),
+        "timestamp": message.timestamp.isoformat(),
         "command": command,
         "is_wake": event.is_wake,
         "source_token": event._source_token,
@@ -362,22 +378,25 @@ def decode_message_event(data: Mapping[str, Any]) -> MessageEvent:
                 arguments=arguments,
             )
 
+        origin = UMO(
+            platform_id=str(umo["platform_id"]),
+            message_type=MessageType(str(umo["message_type"])),
+            session_id=str(umo["session_id"]),
+        )
         return MessageEvent(
-            id=str(data["id"]),
-            umo=UMO(
-                platform_id=str(umo["platform_id"]),
-                message_type=MessageType(str(umo["message_type"])),
-                session_id=str(umo["session_id"]),
-            ),
-            platform_type=str(data["platform_type"]),
-            message_ref=MessageRef(id=str(message_ref["id"])),
-            message=decode_message_chain(message),
-            sender=Sender(
-                id=str(sender["id"]),
-                name=str(sender["name"]),
+            umo=origin,
+            message=IncomingMessage(
+                id=str(message_ref["id"]),
+                chain=decode_message_chain(message),
+                sender=Sender(id=str(sender["id"]), name=str(sender["name"])),
+                timestamp=datetime.fromisoformat(str(data["timestamp"])),
+                type=MessageType(data.get("message_type", origin.message_type)),
                 role=SenderRole(str(sender.get("role", SenderRole.MEMBER.value))),
             ),
-            timestamp=datetime.fromisoformat(str(data["timestamp"])),
+            platform=PlatformInfo(
+                id=str(data.get("platform_id", origin.platform_id)),
+                type=str(data["platform_type"]),
+            ),
             command=command,
             is_wake=bool(data.get("is_wake", False)),
             _source_token=data.get("source_token"),

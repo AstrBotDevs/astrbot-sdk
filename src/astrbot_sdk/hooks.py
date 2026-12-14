@@ -5,16 +5,16 @@ from typing import Any, ClassVar
 
 from .llm import ChatResponse
 from .messages import MessageChain
-from .protocol.codec import encode_message_chain, encode_value
+from .protocol.codec import decode_value, encode_message_chain, encode_value
 from .protocol_registry import register_protocol_dataclass
 from .registration import hooks as _decorators
 
 llm_request = _decorators.llm_request
 llm_response = _decorators.llm_response
-tool_call = _decorators.tool_call
-tool_result = _decorators.tool_result
-message_result = _decorators.message_result
-message_sent = _decorators.message_sent
+before_tool_call = _decorators.before_tool_call
+after_tool_call = _decorators.after_tool_call
+before_message_send = _decorators.before_message_send
+after_message_send = _decorators.after_message_send
 agent_start = _decorators.agent_start
 agent_end = _decorators.agent_end
 waiting_llm_request = _decorators.waiting_llm_request
@@ -237,10 +237,7 @@ def build_stage_dto(stage: str, payload: Any) -> Any:
     elif stage == "plugin_error":
         return PluginError(**payload)
     elif stage in {"plugin_loaded", "plugin_unloaded"}:
-        from .context import PluginInfo, RuntimeMode
-
-        payload["runtime_mode"] = RuntimeMode(payload["runtime_mode"])
-        return PluginInfo(**payload)
+        return decode_value({"$type": "PluginInfo", "value": payload})
     else:
         return None
     dto._init_lists()

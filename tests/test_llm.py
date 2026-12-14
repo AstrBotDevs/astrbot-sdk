@@ -61,18 +61,18 @@ async def test_stdio_end_to_end_llm_generate_and_stream(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("ask")
     async def ask(self, event: MessageEvent, question: str):
-        response = await self.ctx.llm.generate(question)
+        response = await self.context.llm.generate(question)
         yield event.reply(f"once:{response.content}")
 
     @on.command("flow")
     async def flow(self, event: MessageEvent, question: str):
         chunks = []
-        async for chunk in self.ctx.llm.stream(question):
+        async for chunk in self.context.llm.stream(question):
             chunks.append(chunk.delta)
         yield event.reply(f"streamed:{''.join(chunks)}")
 """,
@@ -121,12 +121,12 @@ async def test_ambient_umo_defaults_to_event_session(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("whoami")
     async def whoami(self, event: MessageEvent):
-        response = await self.ctx.llm.generate("ping")
+        response = await self.context.llm.generate("ping")
         yield event.reply(response.content)
 """,
         required_capabilities=("llm.generate",),
@@ -167,13 +167,13 @@ async def test_run_agent_requires_generate_capability(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 from astrbot_sdk.llm import AgentRequest
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("go")
     async def go(self, event: MessageEvent):
-        response = await self.ctx.llm.run_agent(AgentRequest(input="hi"))
+        response = await self.context.llm.run_agent(AgentRequest(input="hi"))
         yield event.reply(response.text)
 """,
         required_capabilities=("llm.agent",),
@@ -203,13 +203,13 @@ async def test_run_agent_attaches_ambient_event(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 from astrbot_sdk.llm import AgentRequest
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("go")
     async def go(self, event: MessageEvent):
-        response = await self.ctx.llm.run_agent(AgentRequest(input="hi"))
+        response = await self.context.llm.run_agent(AgentRequest(input="hi"))
         yield event.reply(response.text)
 """,
         required_capabilities=("llm.agent", "llm.generate"),

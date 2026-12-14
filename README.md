@@ -7,7 +7,7 @@ The current minimum implementation includes:
 
 - `metadata.yaml` v2 parsing;
 - immutable message and event DTOs;
-- `Plugin`, `on.command`, `on.message`, and lifecycle registration;
+- `Star`, `on.command`, `on.message`, and lifecycle registration;
 - plugin entrypoint loading;
 - coroutine and async-generator handler invocation;
 - protocol v1 frames and SDK DTO codecs;
@@ -41,4 +41,4 @@ The current minimum implementation includes:
   yield/ack semantics, and Host capability dispatch.
 
 The Runner supports local stdio and external WebSocket connections. SDK plugins
-use metadata schema v2 and a `Plugin` entry point.
+use metadata schema v2 and a `Star` entry point.

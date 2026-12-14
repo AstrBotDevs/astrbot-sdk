@@ -50,12 +50,10 @@ uv sync
 uv pip install -e packages/astrbot-sdk-new
 
 # 4) 启动
-uv run main.py
+uv run --no-sync main.py
 ```
 
-启动日志中出现 `sdk_bridge` 相关字样（如 `Loaded SDK plugin ... (isolated)`）即说明
-bridge 已生效。若看到"检测到新版 SDK 插件，但当前环境未安装 astrbot-sdk"，说明第 3 步
-的 editable 安装没成功。
+`--no-sync` 可防止启动时将本地 SDK 换回 Core 锁定的版本。加载示例插件后，在插件详情的“信息”页查看运行方式和 Runner 版本。插件代码可以通过 `ctx.plugin.runtime_kind` 检查运行时。
 
 ### 可选：WebUI
 

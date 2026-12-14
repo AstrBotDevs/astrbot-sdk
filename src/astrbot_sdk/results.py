@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .messages import MessageChain, MessageLike, to_message_chain
+from .messages import MessageChain
 
 
 class Propagation(StrEnum):
@@ -20,16 +20,3 @@ class EventResult:
 class MessageResult(EventResult):
     message: MessageChain = MessageChain()
     quote: bool = False
-
-
-def message_result(
-    content: MessageLike,
-    *,
-    quote: bool = False,
-    propagation: Propagation = Propagation.CONTINUE,
-) -> MessageResult:
-    return MessageResult(
-        propagation=propagation,
-        message=to_message_chain(content),
-        quote=quote,
-    )

@@ -10,9 +10,10 @@ import pytest
 
 from astrbot_sdk.events import (
     UMO,
+    IncomingMessage,
     MessageEvent,
-    MessageRef,
     MessageType,
+    PlatformInfo,
     Sender,
 )
 from astrbot_sdk.message_components import Plain
@@ -50,13 +51,15 @@ def test_runner_env_filters_and_overrides() -> None:
 
 def make_event() -> MessageEvent:
     return MessageEvent(
-        id="event-1",
         umo=UMO("platform-1", MessageType.PRIVATE, "user-1"),
-        platform_type="webchat",
-        message_ref=MessageRef("message-1"),
-        message=MessageChain(Plain("env")),
-        sender=Sender("user-1", "Moon"),
-        timestamp=datetime.now(UTC),
+        platform=PlatformInfo("platform-1", "webchat"),
+        message=IncomingMessage(
+            id="message-1",
+            chain=MessageChain(Plain("env")),
+            sender=Sender("user-1", "Moon"),
+            timestamp=datetime.now(UTC),
+            type=MessageType.PRIVATE,
+        ),
     )
 
 
@@ -71,10 +74,10 @@ async def test_runner_receives_whitelisted_env_only(
         """
 import os
 
-from astrbot_sdk import Plugin
+from astrbot_sdk import Star
 
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     from astrbot_sdk import on
 
     @on.command("envcheck")

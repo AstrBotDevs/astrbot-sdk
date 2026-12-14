@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
-from uuid import uuid4
 
-from ..errors import InvalidRequest
 from ..events import UMO
-from ..messages import MessageChain, MessageLike, to_message_chain
+from ..messages import MessageLike, to_message_chain
 from .assets import prepare_outbound_chain
 
 if TYPE_CHECKING:
@@ -33,47 +30,6 @@ class MessageService:
             ctx: Owning plugin context used for Host invocation.
         """
         self._ctx = ctx
-        self._outbound: dict[str, AsyncIterator[MessageChain]] = {}
-
-    async def send_streaming(
-        self, stream: AsyncIterator[MessageLike], *, use_fallback: bool = False
-    ) -> None:
-        """Stream a reply to the current event through its platform adapter.
-
-        Args:
-            stream: Outgoing chunks consumed on demand.
-            use_fallback: Allow the adapter's segmented delivery fallback.
-        """
-        event = self._ctx._ambient_event()
-        if event is None or event._source_token is None:
-            raise InvalidRequest(
-                "Streaming requires an active message event with message.send"
-            )
-
-        async def chunks() -> AsyncIterator[MessageChain]:
-            self._ctx._bind_ambient_event(event)
-            self._ctx._bind_ambient_umo(event.umo)
-            try:
-                async for item in stream:
-                    yield to_message_chain(item)
-            finally:
-                if hasattr(stream, "aclose"):
-                    await stream.aclose()
-
-        token = uuid4().hex
-        self._outbound[token] = chunks()
-        try:
-            await self._ctx._invoke_capability(
-                _MESSAGE_SEND_CAPABILITY,
-                "send_streaming",
-                {
-                    "source_token": event._source_token,
-                    "token": token,
-                    "use_fallback": use_fallback,
-                },
-            )
-        finally:
-            self._outbound.pop(token, None)
 
     async def send(self, umo: UMO, content: MessageLike) -> SendReceipt:
         """Send a message to an arbitrary session.

@@ -9,8 +9,16 @@ class InvalidRequest(AstrBotSDKError):
     code = "INVALID_REQUEST"
 
 
+class UnsupportedSDKVersion(InvalidRequest):
+    code = "UNSUPPORTED_SDK_VERSION"
+
+
 class InvalidPluginDefinition(AstrBotSDKError):
     code = "INVALID_PLUGIN_DEFINITION"
+
+
+class UnsupportedSDKPackage(InvalidPluginDefinition):
+    code = "UNSUPPORTED_SDK_PACKAGE"
 
 
 class InvalidPluginMetadata(AstrBotSDKError):

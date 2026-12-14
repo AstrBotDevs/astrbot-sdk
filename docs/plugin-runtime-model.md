@@ -1,7 +1,7 @@
 # AstrBot Plugin SDK 运行模型
 
 AstrBot 的 SDK Bridge 使用独立 Runner 执行声明了 `schema_version: 2` 和
-`runtime.api: sdk` 的插件。插件继承 `astrbot_sdk.Plugin`，仅依赖 SDK
+`runtime.api: sdk` 的插件。插件继承 `astrbot_sdk.Star`，仅依赖 SDK
 公开接口。使用 `astrbot.api` 的插件由 AstrBot 自带的进程内加载器运行。
 
 ```text
@@ -23,16 +23,30 @@ SDK 用类型化接口发送 capability 请求。Host 将授权绑定到 Runner 
 
 | 环节 | 进程内插件 | SDK 插件 |
 | --- | --- | --- |
-| Core 的 `runtime_kind` | `PluginRuntimeKind.IN_PROCESS` | `PluginRuntimeKind.SDK` |
-| SDK 的 `PluginInfo.runtime_mode` | `RuntimeMode.IN_PROCESS` | `RuntimeMode.ISOLATED` |
+| Core 和 SDK 的 `runtime_kind` | `PluginRuntimeKind.IN_PROCESS`（`"in_process"`） | `PluginRuntimeKind.SDK`（`"sdk"`） |
 | 注册指令 | Core 读取 Python 方法签名 | Runner 在握手中声明路径、参数、默认值和过滤条件 |
 | 匹配消息 | Core 检查过滤条件并转换指令参数 | 同一套 Core 过滤器和参数转换逻辑，匹配后才发 RPC |
 | 执行处理器 | Core 调用插件方法 | Bridge 发送事件快照，Runner 执行方法并返回结果 |
+| Hook 与工具超时 | 由 Core 调用方控制 | 沿用 Core 的超时策略，调用取消会传给 Runner |
 | 提供服务 | 从协议和实现中取得异步方法 | Bridge 将声明的方法绑定到 Runner RPC |
 
-`ctx.plugins.get()`、`ctx.plugins.list()` 和 `plugin_loaded`、`plugin_unloaded` 钩子都返回或接收同样的 `PluginInfo`。本地 stdio Runner 和远程 WebSocket Runner 的执行模式均为 `RuntimeMode.ISOLATED`。
+`ctx.plugin`、`ctx.plugins.get()`、`ctx.plugins.list()` 和 `plugin_loaded`、`plugin_unloaded` 钩子都使用 `PluginInfo`。它的 `runtime_kind` 与 Core 的 `StarMetadata.runtime_kind` 使用相同的枚举名和取值。本地 stdio Runner 和远程 WebSocket Runner 均为 `PluginRuntimeKind.SDK`。
+
+```python
+from astrbot_sdk.context import PluginRuntimeKind
+
+is_sdk = ctx.plugin.runtime_kind is PluginRuntimeKind.SDK
+```
+
+从 0.1.0 升级时，请将 `info.runtime_mode` 改为 `info.runtime_kind`，将 `RuntimeMode.ISOLATED` 改为 `PluginRuntimeKind.SDK`，将 `RuntimeMode.IN_PROCESS` 改为 `PluginRuntimeKind.IN_PROCESS`。使用新字段的插件应在 `runtime.sdk_version` 中声明 `">=0.1.1,<0.2"`。
 
 Core 通过处理器的注册信息确定所属插件，包括交互卡片的归属。服务注册表统一检查服务归属、重复注册和异步方法。插件卸载后，之前获取的服务句柄失效。重新加载后需要重新获取句柄。
+
+## 观察插件运行情况
+
+在 AstrBot 的**插件 → 已安装 → 插件详情 → 信息**查看运行时长、调用计数、耗时最长的五个进行中调用以及最近一次错误。SDK 插件还显示最近成功握手的版本、连接方式、心跳和自动恢复情况。外部 Runner 由部署方启动，断开后 Core 等待它重新连接。
+
+一次处理器调用从进入到退出计一次，包括生成器暂停等待下游的时间。回调抛出的异常记为失败，取消和提前关闭单独计数。自动重连保留计数，重载插件后重新统计。调用 ID 可与 Core 日志、处理器 Trace 和 Runner 的调试日志核对。状态查询只读取 Core 快照，不触发插件调用。
 
 ## Transport 与协议
 

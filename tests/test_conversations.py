@@ -9,14 +9,21 @@ from typing import Annotated, Any
 import pytest
 
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-from astrbot_sdk.context import PluginContext, PluginInfo, RuntimeMode
+from astrbot_sdk.context import PluginContext, PluginInfo, PluginRuntimeKind
 from astrbot_sdk.conversations import (
     Conversation,
     ConversationRevision,
     Message,
 )
 from astrbot_sdk.errors import NotFound, RemoteHostError, map_remote_error
-from astrbot_sdk.events import UMO, MessageEvent, MessageRef, MessageType, Sender
+from astrbot_sdk.events import (
+    UMO,
+    IncomingMessage,
+    MessageEvent,
+    MessageType,
+    PlatformInfo,
+    Sender,
+)
 from astrbot_sdk.message_components import Plain
 from astrbot_sdk.messages import MessageChain
 from astrbot_sdk.protocol.codec import decode_value, encode_value
@@ -36,7 +43,7 @@ def make_context(
             id="test/plugin",
             name="plugin",
             version="1.0.0",
-            runtime_mode=RuntimeMode.ISOLATED,
+            runtime_kind=PluginRuntimeKind.SDK,
         ),
         config={},
         logger=logging.getLogger("test"),
@@ -47,13 +54,15 @@ def make_context(
 
 def make_event() -> MessageEvent:
     return MessageEvent(
-        id="event-1",
         umo=UMO("platform-1", MessageType.PRIVATE, "user-1"),
-        platform_type="webchat",
-        message_ref=MessageRef("message-1"),
-        message=MessageChain(Plain("/remember milk")),
-        sender=Sender("user-1", "Moon"),
-        timestamp=datetime.now(UTC),
+        platform=PlatformInfo("platform-1", "webchat"),
+        message=IncomingMessage(
+            id="message-1",
+            chain=MessageChain(Plain("/remember milk")),
+            sender=Sender("user-1", "Moon"),
+            timestamp=datetime.now(UTC),
+            type=MessageType.PRIVATE,
+        ),
     )
 
 
@@ -132,7 +141,7 @@ async def test_conversation_service_routes_operations() -> None:
     calls: list[tuple[str, str, dict[str, Any]]] = []
     conversation = make_conversation()
     cid = conversation.cid
-    umo = make_event().unified_msg_origin
+    umo = str(make_event().umo)
     user_message = {"role": "user", "content": "again"}
     assistant_message = {"role": "assistant", "content": "okay"}
 
@@ -204,27 +213,27 @@ async def test_stdio_end_to_end_conversations(tmp_path: Path) -> None:
         """
 import json
 
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("remember")
     async def remember(self, event: MessageEvent, note: str):
-        umo = event.unified_msg_origin
-        cid = await self.ctx.conversations.new_conversation(umo, title="notes")
-        await self.ctx.conversations.add_message_pair(
+        umo = str(event.umo)
+        cid = await self.context.conversations.new_conversation(umo, title="notes")
+        await self.context.conversations.add_message_pair(
             cid,
             {"role": "user", "content": note},
             {"role": "assistant", "content": "got it"},
         )
-        assert await self.ctx.conversations.get_curr_conversation_id(umo) == cid
-        current = await self.ctx.conversations.get_conversation(umo, cid)
+        assert await self.context.conversations.get_curr_conversation_id(umo) == cid
+        current = await self.context.conversations.get_conversation(umo, cid)
         yield event.reply(f"{current.title}:{len(json.loads(current.history))}")
 """,
         required_capabilities=("conversation.read", "conversation.write"),
     )
 
     store: dict[str, Conversation] = {}
-    umo = make_event().unified_msg_origin
+    umo = str(make_event().umo)
 
     async def host_handler(
         grant: CapabilityGrant,

@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from .._version import SDK_API_VERSION, __version__
 from ..capabilities import CapabilityGrant, CapabilitySet
 from ..errors import (
     AstrBotSDKError,
@@ -19,7 +20,6 @@ from ..errors import (
     RemoteHostError,
 )
 from ..events import MessageEvent
-from ..messages import MessageChain
 from ..protocol import (
     MAX_FRAME_BYTES,
     PROTOCOL_VERSION,
@@ -42,8 +42,8 @@ from ..registration import (
     _is_message_event_annotation,
 )
 from ..results import Propagation
-from ..services import prepare_outbound_chain
 from ..tools import tool_params_schema
+from .compatibility import V1_BASELINE_API, check_sdk_api
 from .loader import LoadedPlugin, load_plugin
 from .peer import Peer
 from .transport import FrameTransport, StdioTransport
@@ -211,6 +211,16 @@ class StdioPluginServer:
                 frame = None
                 try:
                     frame = decode_frame(line)
+                    if (
+                        isinstance(frame, RequestFrame)
+                        and frame.invocation_id
+                        and self.loaded_plugin is not None
+                    ):
+                        self.loaded_plugin.instance.context.logger.debug(
+                            "Host invocation=%s method=%s",
+                            frame.invocation_id,
+                            frame.method,
+                        )
                     if isinstance(frame, RequestFrame) and frame.method == "invoke":
                         if self.loaded_plugin is None:
                             raise InvalidRequest("Runner is not initialized")
@@ -219,10 +229,7 @@ class StdioPluginServer:
                         acknowledgements: asyncio.Queue[int] = asyncio.Queue()
                         task = asyncio.create_task(
                             self._run_stream_invocation(frame, acknowledgements)
-                            if any(
-                                key in frame.params
-                                for key in ("web", "views", "outbound")
-                            )
+                            if any(key in frame.params for key in ("web", "views"))
                             else self._run_invocation(frame, acknowledgements)
                         )
                         self._invocations[frame.id] = (task, acknowledgements)
@@ -293,7 +300,7 @@ class StdioPluginServer:
             if self.loaded_plugin is None or self._initializing:
                 raise InvalidRequest("Runner is not initialized")
             return encode_value(
-                await self.loaded_plugin.instance.ctx.service._dispatch(
+                await self.loaded_plugin.instance.context.service._dispatch(
                     decode_value(dict(frame.params))
                 )
             )
@@ -371,7 +378,7 @@ class StdioPluginServer:
         loaded = self.loaded_plugin
         if loaded is None:
             raise InvalidRequest("Runner is not initialized")
-        return loaded.instance.ctx.sessions
+        return loaded.instance.context.sessions
 
     async def _initialize(self, frame: RequestFrame) -> dict[str, Any]:
         """Load and start the plugin after protocol negotiation.
@@ -393,6 +400,10 @@ class StdioPluginServer:
             ):
                 raise InvalidRequest("no supported protocol version")
 
+            check_sdk_api(
+                SDK_API_VERSION,
+                frame.params.get("sdk_api_versions", f"=={V1_BASELINE_API}"),
+            )
             raw_grants = frame.params.get("capabilities", [])
             if not isinstance(raw_grants, list):
                 raise InvalidRequest("capabilities must be a list")
@@ -475,9 +486,11 @@ class StdioPluginServer:
                     }
                 )
 
-            handshake_ctx = loaded.instance.ctx
+            handshake_ctx = loaded.instance.context
             return {
                 "protocol_version": PROTOCOL_VERSION,
+                "sdk_version": __version__,
+                "sdk_api_version": SDK_API_VERSION,
                 "plugin": {
                     "id": loaded.metadata.plugin_id,
                     "name": loaded.metadata.name,
@@ -530,7 +543,7 @@ class StdioPluginServer:
         frame: RequestFrame,
         acknowledgements: asyncio.Queue[int],
     ) -> None:
-        """Stream web responses, view files or message chains with backpressure.
+        """Stream web responses or view files with backpressure.
 
         Every yielded item (response info and each body chunk) is
         acknowledged by the Host before the next is produced, so slow
@@ -539,10 +552,7 @@ class StdioPluginServer:
         try:
             if self.loaded_plugin is None:
                 raise InvalidRequest("Runner is not initialized")
-            ctx = self.loaded_plugin.instance.ctx
-            if "outbound" in frame.params:
-                stream = ctx.messages._outbound.pop(frame.params["outbound"])
-            elif frame.params.get("views") is not None:
+            if frame.params.get("views") is not None:
                 views_params = frame.params["views"]
                 if not isinstance(views_params, Mapping):
                     raise InvalidRequest("views params must be an object")
@@ -564,12 +574,6 @@ class StdioPluginServer:
             sequence = 0
             async with contextlib.aclosing(stream):
                 async for item in stream:
-                    if "outbound" in frame.params:
-                        if not isinstance(item, MessageChain):
-                            raise InvalidRequest(
-                                "Message stream must yield MessageChain"
-                            )
-                        item = await prepare_outbound_chain(item, ctx.assets)
                     sequence += 1
                     await self._send(
                         YieldFrame(

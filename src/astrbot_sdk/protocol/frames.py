@@ -20,6 +20,7 @@ class RequestFrame:
     id: str
     method: str
     params: Mapping[str, Any] = field(default_factory=dict)
+    invocation_id: str | None = None
 
     def __post_init__(self) -> None:
         """Freeze request parameters after construction."""
@@ -93,6 +94,8 @@ def encode_frame(frame: ProtocolFrame) -> bytes:
             "method": frame.method,
             "params": dict(frame.params),
         }
+        if frame.invocation_id is not None:
+            data["invocation_id"] = frame.invocation_id
     elif isinstance(frame, ResponseFrame):
         data = {"type": "response", "id": frame.id, "result": frame.result}
     elif isinstance(frame, YieldFrame):
@@ -173,7 +176,17 @@ def decode_frame(data: bytes | str) -> ProtocolFrame:
             raise InvalidRequest("request method must be a non-empty string")
         if not isinstance(params, dict):
             raise InvalidRequest("request params must be a JSON object")
-        return RequestFrame(id=frame_id, method=method, params=params)
+        invocation_id = payload.get("invocation_id")
+        if invocation_id is not None and (
+            not isinstance(invocation_id, str)
+            or not 1 <= len(invocation_id) <= 64
+            or not invocation_id.isascii()
+            or not invocation_id.isalnum()
+        ):
+            raise InvalidRequest("invalid request invocation_id")
+        return RequestFrame(
+            id=frame_id, method=method, params=params, invocation_id=invocation_id
+        )
     event_extra = None
     if frame_type in ("response", "yield"):
         event_extra = payload.get("event_extra")

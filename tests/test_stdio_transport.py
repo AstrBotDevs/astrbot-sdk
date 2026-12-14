@@ -7,19 +7,23 @@ from pathlib import Path
 import pytest
 import yaml
 
+from astrbot_sdk import __version__
+from astrbot_sdk._version import SDK_API_VERSION
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-from astrbot_sdk.errors import RemotePluginError
+from astrbot_sdk.errors import InvalidRequest, RemotePluginError, UnsupportedSDKVersion
 from astrbot_sdk.events import (
     UMO,
+    IncomingMessage,
     MessageEvent,
-    MessageRef,
     MessageType,
+    PlatformInfo,
     Sender,
 )
 from astrbot_sdk.message_components import Plain
 from astrbot_sdk.messages import MessageChain
 from astrbot_sdk.results import MessageResult, Propagation
 from astrbot_sdk.runtime import StdioPluginClient
+from astrbot_sdk.tools import ToolCallContext
 
 
 def write_plugin(
@@ -56,14 +60,90 @@ def write_plugin(
 
 def make_event() -> MessageEvent:
     return MessageEvent(
-        id="event-1",
         umo=UMO("platform-1", MessageType.PRIVATE, "user-1"),
-        platform_type="webchat",
-        message_ref=MessageRef("message-1"),
-        message=MessageChain(Plain("hello")),
-        sender=Sender("user-1", "Moon"),
-        timestamp=datetime.now(UTC),
+        platform=PlatformInfo("platform-1", "webchat"),
+        message=IncomingMessage(
+            id="message-1",
+            chain=MessageChain(Plain("hello")),
+            sender=Sender("user-1", "Moon"),
+            timestamp=datetime.now(UTC),
+            type=MessageType.PRIVATE,
+        ),
     )
+
+
+@pytest.mark.asyncio
+async def test_hooks_and_tools_follow_caller_deadlines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "deadlines"
+    grants = ("message.observe", "llm.tool.register")
+    write_plugin(
+        root,
+        """
+from astrbot_sdk import Star, hooks, on
+
+class TestPlugin(Star):
+    @hooks.after_message_send()
+    async def sent(self):
+        pass
+
+    @on.tool(name="echo", description="Echo text")
+    async def echo(self, text: str):
+        return text
+""",
+        required_capabilities=grants,
+    )
+    client = StdioPluginClient(root)
+    try:
+        await client.start(granted_capabilities=CapabilitySet.from_ids(*grants))
+        with monkeypatch.context() as patch:
+            # A zero RPC budget makes the test independent of wall-clock delays.
+            patch.setattr(client, "timeout", 0)
+            await client.invoke_hook("sent", make_event(), "message_sent", {})
+            assert (
+                await client.invoke_tool("echo", ToolCallContext("id"), {"text": "ok"})
+                == "ok"
+            )
+            with pytest.raises(TimeoutError):
+                await client.ping()
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_incompatible_host_rejected_before_plugin_import(tmp_path: Path) -> None:
+    root = tmp_path / "incompatible"
+    marker = tmp_path / "imported"
+    write_plugin(root, f"from pathlib import Path\nPath({str(marker)!r}).touch()")
+    client = StdioPluginClient(root)
+    client.sdk_api_versions = ">=99"
+    with pytest.raises(RemotePluginError, match="Runner requires SDK API") as exc:
+        await client.start()
+    assert exc.value.code == "UNSUPPORTED_SDK_VERSION"
+    assert not marker.exists()
+
+
+def test_host_checks_api_including_unversioned_v1_peers() -> None:
+    client = StdioPluginClient(None)
+    response = {
+        "protocol_version": 1,
+        "plugin": {"id": "a/b", "name": "b", "version": "2", "schema_version": 2},
+        "handlers": [],
+        "capabilities": [],
+    }
+    client.sdk_api_versions = ">=0.1,<0.2"
+    legacy = client._parse_handshake(response)
+    assert legacy.sdk_version is None and legacy.sdk_api_version == "0.1"
+    with pytest.raises(InvalidRequest):
+        client._parse_handshake(dict(response, sdk_version="0.1.1"))
+    with pytest.raises(UnsupportedSDKVersion):
+        client._parse_handshake(
+            dict(response, sdk_version="0.1.1", sdk_api_version="2.0")
+        )
+    client.sdk_api_versions = ">=0.2"
+    with pytest.raises(UnsupportedSDKVersion):
+        client._parse_handshake(response)
 
 
 @pytest.mark.asyncio
@@ -75,9 +155,9 @@ async def test_stdio_runner_preserves_yield_ack_boundary(tmp_path: Path) -> None
         """
 from pathlib import Path
 
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("hello")
     async def hello(self, event):
         yield event.reply("first")
@@ -93,6 +173,8 @@ class TestPlugin(Plugin):
     try:
         handshake = await client.start(config={"marker": str(marker)})
         assert handshake.name == "plugin_stdio_yield"
+        assert handshake.sdk_version == __version__
+        assert handshake.sdk_api_version == SDK_API_VERSION
         assert {(handler.id, handler.kind.value) for handler in handshake.handlers} == {
             ("hello", "command")
         }
@@ -121,9 +203,9 @@ async def test_stdio_command_event_injection_matches_schema(tmp_path: Path) -> N
         plugin_root,
         """
 from __future__ import annotations
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("ping")
     async def ping(self):
         return "pong"
@@ -134,7 +216,7 @@ class TestPlugin(Plugin):
 
     @on.command("who")
     async def who(self, source: MessageEvent, /):
-        return source.sender.name
+        return source.message.sender.name
 """,
     )
     client = StdioPluginClient(plugin_root, python_executable=Path(sys.executable))
@@ -180,9 +262,9 @@ async def test_stdio_rejects_invalid_command_signatures(
     write_plugin(
         plugin_root,
         f"""
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("bad")
     async def bad(self, {params}):
         pass
@@ -207,10 +289,10 @@ async def test_stdio_stop_closes_remote_generator_without_ack(
         """
 from pathlib import Path
 
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 from astrbot_sdk.results import Propagation
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("stop")
     async def stop(self, event):
         yield event.reply("stop", propagation=Propagation.STOP)
@@ -239,9 +321,9 @@ async def test_stdio_surfaces_remote_handler_error(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("fail")
     async def fail(self):
         raise ValueError("broken handler")
@@ -266,12 +348,12 @@ async def test_stdio_runner_can_call_host_during_handler_invocation(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("ask")
     async def ask(self):
-        result = await self.ctx._invoke_capability(
+        result = await self.context._invoke_capability(
             "llm.generate",
             "generate",
             {"prompt": "hello"},
@@ -323,12 +405,12 @@ async def test_host_rejects_runner_capability_not_declared_by_plugin(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("escape")
     async def escape(self):
-        await self.ctx._host_capability_invoker(
+        await self.context._host_capability_invoker(
             "llm.agent",
             "run_agent",
             {},

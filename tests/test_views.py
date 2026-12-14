@@ -11,10 +11,10 @@ from astrbot_sdk.runtime import StdioPluginClient
 from tests.test_stdio_transport import write_plugin
 
 PLUGIN = """
-from astrbot_sdk import Plugin
+from astrbot_sdk import Star
 
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     pass
 """
 

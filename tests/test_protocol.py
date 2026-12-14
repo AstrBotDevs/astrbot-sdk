@@ -10,9 +10,10 @@ from astrbot_sdk.errors import InvalidRequest
 from astrbot_sdk.events import (
     UMO,
     CommandInvocation,
+    IncomingMessage,
     MessageEvent,
-    MessageRef,
     MessageType,
+    PlatformInfo,
     Sender,
     SenderRole,
 )
@@ -44,21 +45,24 @@ from astrbot_sdk.results import MessageResult, Propagation
 
 def make_event() -> MessageEvent:
     return MessageEvent(
-        id="event-1",
         umo=UMO("platform-1", MessageType.GROUP, "group-1"),
-        platform_type="aiocqhttp",
-        message_ref=MessageRef("message-1"),
-        message=MessageChain(
-            Plain("hello"),
-            At("42", "Moon"),
-            AtAll(),
-            Reply("previous"),
-            Image(AssetRef("asset-1", media_type="image/png")),
-            Nodes([Node("42", [Plain("nested")], "Moon")]),
-            UnknownSegment("PlatformCard", {"id": "card-1"}),
+        platform=PlatformInfo("platform-1", "aiocqhttp"),
+        message=IncomingMessage(
+            id="message-1",
+            chain=MessageChain(
+                Plain("hello"),
+                At("42", "Moon"),
+                AtAll(),
+                Reply("previous"),
+                Image(AssetRef("asset-1", media_type="image/png")),
+                Nodes([Node("42", [Plain("nested")], "Moon")]),
+                UnknownSegment("PlatformCard", {"id": "card-1"}),
+            ),
+            sender=Sender("42", "Moon"),
+            timestamp=datetime.now(UTC),
+            type=MessageType.GROUP,
+            role=SenderRole.ADMIN,
         ),
-        sender=Sender("42", "Moon", SenderRole.ADMIN),
-        timestamp=datetime.now(UTC),
         command=CommandInvocation("hello", {"count": 2}),
         is_wake=True,
     )
@@ -68,6 +72,7 @@ def make_event() -> MessageEvent:
     "frame",
     [
         RequestFrame("request-1", "initialize", {"versions": [1]}),
+        RequestFrame("request-2", "invoke", {}, invocation_id="f61a"),
         AckFrame("request-1", 2),
     ],
 )
@@ -78,17 +83,27 @@ def test_protocol_frame_round_trip(frame: object) -> None:
 @pytest.mark.parametrize("core_text", [None, "hello @Moon", ""])
 def test_message_event_round_trip(core_text: str | None) -> None:
     event = replace(make_event(), _message_str=core_text)
+    if core_text is not None:
+        # Routing can change without changing the originating message.
+        event = replace(event, umo=UMO("routed", MessageType.PRIVATE, "user-1"))
 
     payload = encode_message_event(event)
     assert payload["message_str"] == core_text
     if core_text is None:
         del payload["message_str"]
+        del payload["platform_id"]
+        del payload["message_type"]
     decoded = decode_message_event(payload)
 
     assert decoded == event
-    assert decoded.text == "hello"
-    assert decoded.message_str == ("hello" if core_text is None else core_text)
-    assert decoded.get_message_str() == decoded.message_str
+    assert decoded.message.chain.text == "hello"
+    assert decoded.message.id == "message-1"
+    assert decoded.message.sender.id == "42"
+    assert decoded.message.role is SenderRole.ADMIN
+    assert decoded.message.type is MessageType.GROUP
+    assert decoded.platform.id == "platform-1"
+    assert decoded.platform.type == "aiocqhttp"
+    assert decoded.get_message_str() == ("hello" if core_text is None else core_text)
 
 
 def test_event_extras_are_plain_json_and_only_set_extra_tracks_writes() -> None:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from astrbot_sdk.context import PluginInfo, RuntimeMode
+from astrbot_sdk.context import PluginInfo, PluginRuntimeKind
 from astrbot_sdk.hooks import (
     HookWriteError,
     LLMRequest,
@@ -68,18 +68,23 @@ def test_observe_only_stages_have_no_dto() -> None:
 
 @pytest.mark.parametrize("stage", ["plugin_loaded", "plugin_unloaded"])
 @pytest.mark.parametrize(
-    ("mode", "expected"),
-    [("isolated", RuntimeMode.ISOLATED), ("in_process", RuntimeMode.IN_PROCESS)],
+    ("kind", "expected"),
+    [("sdk", PluginRuntimeKind.SDK), ("in_process", PluginRuntimeKind.IN_PROCESS)],
 )
-def test_plugin_hook_decodes_runtime_mode(
-    stage: str, mode: str, expected: RuntimeMode
+def test_plugin_hook_decodes_runtime_kind(
+    stage: str, kind: str, expected: PluginRuntimeKind
 ) -> None:
     dto = build_stage_dto(
         stage,
-        {"id": "demo", "name": "Demo", "version": "1.0", "runtime_mode": mode},
+        {"id": "demo", "name": "Demo", "version": "1.0", "runtime_kind": kind},
     )
     assert isinstance(dto, PluginInfo)
-    assert dto.runtime_mode is expected
+    assert dto.runtime_kind is expected
+    # A v1 Host and Runner can upgrade independently.
+    wire = encode_value(dto)
+    assert wire["value"]["runtime_mode"] == ("isolated" if kind == "sdk" else kind)
+    assert decode_value(wire).runtime_kind is expected
+    assert build_stage_dto(stage, wire["value"]).runtime_kind is expected
 
 
 def test_chain_assignment_encodes_segments() -> None:

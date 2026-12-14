@@ -5,14 +5,16 @@ import logging
 from .context import PluginContext
 
 
-class Plugin[ConfigT]:
+class Star[ConfigT]:
+    """Base class for an AstrBot SDK plugin."""
+
     def __init__(self, context: PluginContext[ConfigT]) -> None:
-        self.ctx = context
+        self.context = context
 
     @property
     def config(self) -> ConfigT:
-        return self.ctx.config
+        return self.context.config
 
     @property
     def logger(self) -> logging.Logger:
-        return self.ctx.logger
+        return self.context.logger

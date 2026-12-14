@@ -7,11 +7,14 @@ import logging
 import sys
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from packaging.version import Version
+
+from .._version import SDK_API_VERSION
 from ..capabilities import (
     DEFAULT_CAPABILITY_IDS,
     CapabilityGrant,
@@ -26,7 +29,6 @@ from ..errors import (
     RemotePluginError,
 )
 from ..events import MessageEvent
-from ..messages import MessageChain
 from ..protocol import (
     MAX_FRAME_BYTES,
     PROTOCOL_VERSION,
@@ -46,6 +48,7 @@ from ..protocol import (
 from ..registration import HandlerKind
 from ..results import EventResult, Propagation
 from ..tools import ToolCallContext
+from .compatibility import V1_BASELINE_API, check_sdk_api
 from .env import runner_env
 from .metadata import load_metadata
 from .peer import Peer
@@ -86,6 +89,9 @@ class PluginHandshake:
     web_routes: tuple[dict[str, Any], ...] = ()
     services: tuple[tuple[str, list[str]], ...] = ()
     components: tuple[list[dict[str, str]], ...] = ()
+    # A compatible Runner upgrade need not change the registered declarations.
+    sdk_version: str | None = field(default=None, compare=False)
+    sdk_api_version: str = field(default=V1_BASELINE_API, compare=False)
 
 
 class StdioPluginClient:
@@ -113,7 +119,8 @@ class StdioPluginClient:
             plugin_root: Plugin repository root, or None when the Runner is
                 external and the Host has no local checkout.
             python_executable: Python executable in the plugin environment.
-            timeout: Request and process shutdown timeout in seconds.
+            timeout: Default RPC and process shutdown timeout in seconds.
+                Hook and tool invocations follow the Core caller's deadline.
             logger: Logger used for Runner stderr.
             capability_handler: Dispatcher for authorized Runner-to-Host calls.
             env: Extra environment variables merged over the parent env.
@@ -129,6 +136,8 @@ class StdioPluginClient:
         self.capability_handler = capability_handler
         self.handshake: PluginHandshake | None = None
         self.astrbot_version: str | None = None
+        self.sdk_api_versions = f"=={SDK_API_VERSION}"
+        self.invocation_id_provider: Callable[[], str | None] | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._reader_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
@@ -190,6 +199,7 @@ class StdioPluginClient:
                     "initialize",
                     {
                         "protocol_versions": [PROTOCOL_VERSION],
+                        "sdk_api_versions": self.sdk_api_versions,
                         "astrbot_version": self.astrbot_version,
                         "config": encode_value(config),
                         "capabilities": [
@@ -425,10 +435,7 @@ class StdioPluginClient:
                     expected_sequence += 1
                     if frame.sequence != expected_sequence:
                         raise InvalidRequest("remote yield sequence does not match")
-                    result = decode_value(frame.result)
-                    if "outbound" in params and not isinstance(result, MessageChain):
-                        raise InvalidRequest("Expected a message chain")
-                    yield result
+                    yield decode_value(frame.result)
                     await self._send(
                         AckFrame(id=invocation_id, sequence=frame.sequence)
                     )
@@ -447,10 +454,6 @@ class StdioPluginClient:
             if not completed and self.is_running:
                 with contextlib.suppress(HostUnavailable):
                     await self._send(CancelFrame(id=invocation_id))
-
-    def outbound_stream(self, token: str) -> AsyncIterator[MessageChain]:
-        """Consume a Runner-owned outbound stream with backpressure."""
-        return self._invoke_stream({"outbound": token})
 
     async def invoke_views(
         self,
@@ -659,9 +662,13 @@ class StdioPluginClient:
         peer = self._peer
         if peer is None:
             raise HostUnavailable("stdio plugin Runner is not running")
-        effective = timeout if timeout is not None else self.timeout
         if method == "initialize":
             effective = self.start_timeout
+        elif method in {"invoke_hook", "invoke_tool"}:
+            # Core owns these deadlines. Peer forwards caller cancellation.
+            effective = None
+        else:
+            effective = timeout if timeout is not None else self.timeout
 
         def consume_response(frame: ResponseFrame) -> None:
             if event is not None and frame.event_extra:
@@ -781,6 +788,21 @@ class StdioPluginClient:
         ):
             raise InvalidRequest("initialize result is incomplete")
 
+        if protocol_version != PROTOCOL_VERSION:
+            raise InvalidRequest("Runner selected an unsupported protocol version")
+        sdk_version = None
+        api: object = V1_BASELINE_API
+        if "sdk_version" in result or "sdk_api_version" in result:
+            api = result.get("sdk_api_version")
+            raw_version = result.get("sdk_version")
+            if not isinstance(raw_version, str) or len(raw_version) > 128:
+                raise InvalidRequest("initialize requires sdk_version")
+            try:
+                sdk_version = str(Version(raw_version))
+            except ValueError as exc:
+                raise InvalidRequest("invalid sdk_version") from exc
+        sdk_api_version = check_sdk_api(api, self.sdk_api_versions)
+
         plugin_id = plugin.get("id")
         name = plugin.get("name")
         version = plugin.get("version")
@@ -835,10 +857,10 @@ class StdioPluginClient:
         except ValueError as exc:
             raise InvalidRequest("handler kind is unsupported") from exc
 
-        if protocol_version != PROTOCOL_VERSION:
-            raise InvalidRequest("Runner selected an unsupported protocol version")
         return PluginHandshake(
             protocol_version=protocol_version,
+            sdk_version=sdk_version,
+            sdk_api_version=sdk_api_version,
             plugin_id=plugin_id,
             name=name,
             version=version,
@@ -865,6 +887,13 @@ class StdioPluginClient:
         transport = self._transport
         if transport is None or not self.is_running:
             raise HostUnavailable("plugin Runner is not running")
+        if (
+            isinstance(frame, RequestFrame)
+            and frame.method.startswith("invoke")
+            and self.invocation_id_provider is not None
+            and (call_id := self.invocation_id_provider())
+        ):
+            frame = replace(frame, invocation_id=call_id)
         await transport.write(encode_frame(frame))
 
     async def _read_frames(self) -> None:

@@ -18,24 +18,24 @@
 
 ## 加载入口
 
-SDK 插件使用 `metadata.yaml` v2 和 `runtime.entrypoint` 指定 `Plugin`
+SDK 插件使用 `metadata.yaml` v2 和 `runtime.entrypoint` 指定 `Star`
 子类。SDK 的公开类型和装饰器由 `astrbot_sdk` 提供。
 
-第一阶段不在 `astrbot_sdk` 中提供 `filter`、`Star`、`AstrMessageEvent`、`plain_result` 等旧名 alias。否则新版会长期保留两套写法，同名方法也容易被误解为仍有旧版的可变对象语义。迁移旧插件时使用下文的映射。
+`astrbot_sdk.Star` 是 SDK 插件基类。迁移进程内插件时，使用下文的映射替换 `filter`、`AstrMessageEvent`、`plain_result` 等接口。
 
 ## 最小插件
 
 ```python
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
 
-class HelloPlugin(Plugin):
+class HelloPlugin(Star):
     @on.command("hello")
     async def hello(self, event: MessageEvent):
-        yield event.reply(f"Hello, {event.get_sender_name()}!")
+        yield event.reply(f"Hello, {event.message.sender.name}!")
 ```
 
-`metadata.yaml` 的 `runtime.entrypoint` 指向一个 `Plugin` 子类。Runner 为每个插件创建一个实例，并在调用生命周期方法和 handler 前注入 `self.ctx`。
+`metadata.yaml` 的 `runtime.entrypoint` 指向一个 `Star` 子类。Runner 为每个插件创建一个实例，并在调用生命周期方法和 handler 前注入 `self.context`。
 
 插件不注册全局单例，不在模块导入或 `__init__` 中启动任务、连接网络或调用 Host。
 
@@ -44,7 +44,7 @@ class HelloPlugin(Plugin):
 高频入口从顶层导出：
 
 ```python
-from astrbot_sdk import MessageEvent, Plugin, PluginContext, UMO, hooks, lifecycle, on
+from astrbot_sdk import MessageEvent, Star, PluginContext, UMO, hooks, lifecycle, on
 ```
 
 领域类型从稳定子模块导入：
@@ -58,22 +58,22 @@ from astrbot_sdk.results import EventResult, MessageResult, Propagation
 
 `astrbot_sdk` 中未记录为 public 的模块不属于兼容承诺。新版插件不导入 `astrbot.core.*`。
 
-## Plugin
+## Star
 
 ```python
-class Plugin[ConfigT]:
-    ctx: PluginContext[ConfigT]
+class Star[ConfigT]:
+    context: PluginContext[ConfigT]
 
     @property
     def config(self) -> ConfigT: ...
 
     @property
-    def logger(self) -> PluginLogger: ...
+    def logger(self) -> logging.Logger: ...
 ```
 
 - Runner 使用 `PluginContext` 构造插件实例，子类不得要求其他构造参数。
 - 插件不覆盖 `__init__`。初始化和清理使用 `lifecycle.*`。
-- `self.config` 和 `self.logger` 是 `self.ctx.config`、`self.ctx.logger` 的高频快捷入口。
+- `self.config` 和 `self.logger` 是 `self.context.config`、`self.context.logger` 的高频快捷入口。
 - 一个 Runner 可以加载多个插件，但每个插件拥有独立实例、配置、存储和 capability。
 - handler 必须是插件实例的异步方法。
 
@@ -91,22 +91,25 @@ class Plugin[ConfigT]:
 ```python
 from typing import TypedDict
 
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
 
 class GreetingConfig(TypedDict):
     greeting: str
 
 
-class GreetingPlugin(Plugin[GreetingConfig]):
+class GreetingPlugin(Star[GreetingConfig]):
     @on.command("greet")
     async def greet(self, event: MessageEvent):
         yield event.reply(self.config["greeting"])
 ```
 
-Host 以普通字典把配置传给 Runner。`self.config` 和 `self.ctx.config` 读取同一份
+Host 以普通字典把配置传给 Runner。`self.config` 和 `self.context.config` 读取同一份
 配置值。后台保存后，已连接的 Runner 会收到更新，并触发
 `lifecycle.config_changed`。未提供 schema 或配置值的插件会收到 `None`。
+
+在管理页修改并保存插件配置。直接修改 `self.config` 字典只会影响当前 Runner 的内存，SDK 没有保存配置的方法。
+插件自行维护的业务状态可以通过 `await self.context.storage.set(key, value)` 持久化，需要 `storage.kv`。
 
 外部 Runner 使用相同的值文件，文件名使用 Host 的插件登记名。登记信息中可用
 `config_schema_path` 指定 Host 上的 `_conf_schema.json`，相对路径从
@@ -139,7 +142,7 @@ async def cleanup(self, event: MessageEvent):
 
 Python 层的常用过滤参数最终编译为协议中的类型化 `FilterSpec` 列表。后续可以增加新的 Host 内置 filter 类型，但不能把 Python callable 序列化到 Host。
 
-下文的 handler、hook 和 lifecycle 示例均定义在 `Plugin` 子类中。
+下文的 handler、hook 和 lifecycle 示例均定义在 `Star` 子类中。
 
 公共注册参数：
 
@@ -227,7 +230,7 @@ async def weather_message(self, event: MessageEvent):
 - `roles` 只匹配列出的发送者角色。`SenderRole.MEMBER` 不包含管理员。角色不匹配时，其他监听器仍可处理这条消息。
 - 没有任何条件时接收所有普通平台消息。
 - `platforms` 使用适配器类型字符串，不使用用户配置的实例 ID。
-- `regex` 由 Host 对 `event.message_str.strip()` 执行。
+- `regex` 由 Host 对 `event.get_message_str().strip()` 执行。
 - 传入已编译的 `Pattern` 时，SDK 序列化 pattern 和 flags。
 - Host 完成过滤后才把事件发送给 Runner。
 - 第一阶段不接受 callable、lambda 或自定义 Python filter。
@@ -322,20 +325,24 @@ async def shutdown(self, event: ShutdownEvent) -> None:
 
 ## Hooks
 
-hooks 挂入 AstrBot Pipeline 的固定阶段。每个阶段一个装饰器，不区分 observe 和 modify 命名空间：
+每个阶段使用一个装饰器。Hook 是异步方法，返回 `None`，不能 `yield`。可写阶段直接修改传入的对象。
 
-| Decorator | 注入参数 | 可返回 | Capability |
+| 装饰器 | 可接收的参数 | 注册权限 | 修改权限 |
 | --- | --- | --- | --- |
-| `hooks.llm_request()` | `(event, request)` | `None` | `llm.observe`；修改需 `llm.modify` |
-| `hooks.llm_response()` | `(event, response)` | `None` | `llm.observe`；修改需 `llm.modify` |
-| `hooks.tool_call()` | `(event, call)` | `ToolCallDecision \| None` | `llm.observe`；修改或拦截需 `llm.modify` |
-| `hooks.tool_result()` | `(event, result)` | `None` | `llm.observe`；修改需 `llm.modify` |
-| `hooks.message_result()` | `(event, result)` | `MessageSendDecision \| None` | `message.observe`；修改或拦截需 `message.modify` |
-| `hooks.message_sent()` | `(event,)` | `None` | `message.observe` |
-| `hooks.agent_start()` | `(event,)` | `None` | `llm.observe` |
-| `hooks.agent_end()` | `(event,)` | `None` | `llm.observe` |
+| `hooks.waiting_llm_request()` | `event` | `llm.observe` | 只读 |
+| `hooks.llm_request()` | `event, request` | `llm.observe` | `llm.modify` |
+| `hooks.llm_response()` | `event, response` | `llm.observe` | `llm.modify` |
+| `hooks.before_tool_call()` | `event, call` | `llm.observe` | `llm.modify` |
+| `hooks.after_tool_call()` | `event, result` | `llm.observe` | `llm.modify` |
+| `hooks.before_message_send()` | `event, result` | `message.observe` | `message.modify` |
+| `hooks.after_message_send()` | `event` | `message.observe` | 只读 |
+| `hooks.agent_start()` | `event` | `llm.observe` | 只读 |
+| `hooks.agent_end()` | `event, end` | `llm.observe` | 只读 |
+| `hooks.plugin_error()` | `event, error` | `llm.observe` | 只读 |
+| `hooks.plugin_loaded()` | `plugin` | `plugin.inspect` | 只读 |
+| `hooks.plugin_unloaded()` | `plugin` | `plugin.inspect` | 只读 |
 
-注入参数与 command、Tool handler 使用同一套类型注入规则。`event` 是触发当前 Pipeline 的 `MessageEvent`；插件通过 `ctx.llm.generate` 等主动发起的调用没有消息事件，此时 `event` 为 `None`，需要区分来源的插件声明 `event: MessageEvent | None`。hook 不使用 `yield`，在 hook 中调用 `event.reply()` 构造的 Result 会被丢弃。
+`event` 是触发该阶段的 `MessageEvent`，没有关联消息时为 `None`。插件加载和卸载通知接收 `PluginInfo`。
 
 ### 修改模型
 
@@ -357,7 +364,7 @@ async def add_instruction(
 
 handler 返回后，SDK 把记录到的写操作转换为类型化修改请求发送给 Host，Host 校验授权后应用：
 
-- 注册 hook 需要对应域的 `.observe` capability（LLM 阶段为 `llm.observe`，消息发送阶段为 `message.observe`）。
+- 注册权限见上表。
 - 应用修改需要对应域的 `.modify` capability。未授予 modify 时，插件的写操作在 Runner 本地仍然生效，但不转发给 Host，修改不影响 Pipeline，并向插件 logger 写入一条 warning。插件代码路径不需要感知授权状态。
 - 需要主动降级的插件可以检查 `ctx.capabilities.has(...)`。
 
@@ -365,32 +372,20 @@ handler 返回后，SDK 把记录到的写操作转换为类型化修改请求�
 
 同一阶段的所有 hook 按 priority 从高到低依次执行，每个 hook 看到之前 hook 的修改应用后的 current 状态。
 
-### 拦截
-
-`tool_call` 和 `message_result` 阶段可以返回 Decision 拦截当前操作：
+### 修改工具参数
 
 ```python
-from astrbot_sdk import MessageEvent, hooks
-from astrbot_sdk.hooks import ToolCall, ToolCallDecision
+from astrbot_sdk import hooks
+from astrbot_sdk.hooks import ToolCall
 
 
-@hooks.tool_call()
-async def guard(
-    self,
-    event: MessageEvent | None,
-    call: ToolCall,
-) -> ToolCallDecision | None:
-    if "drop" in call.args.get("query", ""):
-        return ToolCallDecision.block(reason="Dangerous query")
-    return None
+@hooks.before_tool_call()
+async def trim_query(self, call: ToolCall) -> None:
+    if call.name == "search" and isinstance(call.args.get("query"), str):
+        call.args = {**call.args, "query": call.args["query"].strip()}
 ```
 
-- `ToolCallDecision.block` 阻止本次 Tool 调用。
-- `MessageSendDecision.block` 阻止消息发送。
-- 拦截需要对应域的 `.modify` capability；未授予时 Decision 不生效，并写入 warning 日志。
-- 第一阶段 `agent_start`/`agent_end` 和 `message_sent` 没有可修改的 DTO，也没有 Decision。
-
-hooks 返回 `None` 或 Decision，不使用 `yield`。
+更新字典时给 `call.args` 整体赋值，Runner 才能记录这次修改。
 
 ## UMO
 
@@ -415,46 +410,19 @@ UMO 只定位消息会话，不代表 AstrBot 的 LLM Conversation。
 
 ## MessageEvent
 
-`MessageEvent` 是 Host 派发给 Runner 的事件快照。
+Host 派发事件快照。`event.umo` 定位会话，`event.message` 描述原始入站消息，`event.platform` 标识接收消息的适配器。
 
 ```python
 class MessageEvent:
-    id: str
     umo: UMO
-    platform_type: str
-    message_ref: MessageRef
-    message: MessageChain
-    sender: Sender
-    timestamp: datetime
-    command: CommandInvocation | None
-    is_wake: bool
-
-    @property
-    def message_str(self) -> str: ...
-
-    @property
-    def text(self) -> str: ...
-
-    @property
-    def role(self) -> str: ...
-
-    @property
-    def is_private(self) -> bool: ...
-
-    @property
-    def is_group(self) -> bool: ...
+    message: IncomingMessage
+    platform: PlatformInfo
+    command: CommandInvocation | None = None
+    is_wake: bool = False
 
     def get_message_str(self) -> str: ...
-    def get_messages(self) -> list[MessageSegment]: ...
-    def get_sender_id(self) -> str: ...
-    def get_sender_name(self) -> str: ...
-    def get_message_type(self) -> MessageType: ...
-    def is_private_chat(self) -> bool: ...
-    def get_platform_name(self) -> str: ...
-    def get_platform_id(self) -> str: ...
     def get_extra(self, key: str | None = None, default: Any = None) -> Any: ...
     def set_extra(self, key: str, value: JSONValue) -> None: ...
-
     def reply(
         self,
         content: MessageLike,
@@ -462,26 +430,49 @@ class MessageEvent:
         quote: bool = False,
         propagation: Propagation = Propagation.CONTINUE,
     ) -> MessageResult: ...
-
+    def get_button_interaction(self) -> ButtonInteraction | None: ...
+    def get_ui_interaction(self) -> UIInteraction | None: ...
+    def view_result(
+        self,
+        *,
+        data: dict[str, JSONValue],
+        name: str | None = None,
+        text: str = "",
+        title: str = "",
+    ) -> ViewResult: ...
     def stop(self) -> EventResult: ...
+
+
+class IncomingMessage:
+    id: str
+    chain: MessageChain
+    sender: Sender
+    timestamp: datetime
+    type: MessageType
+    role: SenderRole = SenderRole.MEMBER
+
+
+class Sender:
+    id: str
+    name: str
+
+
+class PlatformInfo:
+    id: str
+    type: str
+
+
+class CommandInvocation:
+    path: str
+    arguments: Mapping[str, Any]
 ```
 
-消息处理器可以使用与 Core 一致的读取接口：
-
-```python
-event.message_str
-event.get_sender_id()
-event.get_sender_name()
-event.role
-event.is_private_chat()
-event.get_platform_name()
-event.get_platform_id()
-event.unified_msg_origin
-```
-
-`event.message_str` 和 `event.get_message_str()` 返回 Host 转换事件时的 Core 文本。`event.text` 拼接顶层 `Plain` 段。如果收到的事件缺少 Core 文本，`message_str` 使用消息段拼接的文本。
-
-`event.message` 保留入站消息段的顺序。`event.get_messages()` 返回 SDK 消息段的列表副本，便于读取 `At`、`Reply`、`Record` 等内容。`event.get_message_type()` 返回 SDK 的 `MessageType`。
+- `event.get_message_str()` 返回 Core 处理后的文本，保留空字符串。Host 未提供该字段时，回退到 `event.message.chain.text`，即顶层 `Plain` 段的拼接文本。
+- 遍历 `event.message.chain` 可按原顺序读取文本、图片、语音、提及等消息段。
+- `event.message.type` 取 `MessageType.PRIVATE`、`GROUP` 或 `OTHER`。`event.message.role` 取 `SenderRole.ADMIN` 或 `MEMBER`。
+- `event.message.timestamp` 是 UTC 时间，优先使用平台的消息时间，缺失时使用 Core 事件创建时间。
+- `event.command` 在匹配命令时包含注册路径及解析后的参数。普通消息的该字段为 `None`。
+- 通过 `event.get_extra("agent_metadata", {})` 读取 Agent 调用方传入的元数据。
 
 Host 派发事件时会带上公开的附加字段。`get_extra()` 和 `set_extra()` 在 Runner
 本地同步执行。写入仅接受 JSON 值，当前 handler 可以立即读到。省略 `key` 会返回
@@ -568,22 +559,22 @@ Image.from_bytes(data, media_type="image/png")
 只在当前事件中回复一张图，可以让 Host 在事件结束后回收：
 
 ```python
-ref = await self.ctx.assets.upload(path, lifetime="event")
+ref = await self.context.assets.upload(path, lifetime="event")
 yield event.reply(Image(source=ref))
 ```
 
 没有活动的 Host 事件时（例如定时任务），`"event"` 会抛出 `InvalidRequest`。若只用一次，可在代码块内完成发送：
 
 ```python
-async with self.ctx.assets.temporary(path, media_type="image/png") as ref:
-    await self.ctx.messages.send(umo, Image(source=ref))
+async with self.context.assets.temporary(path, media_type="image/png") as ref:
+    await self.context.messages.send(umo, Image(source=ref))
 ```
 
 退出代码块时 SDK 会请求释放，即使发生异常或任务取消。文件另有一小时的有效期，适用于 Runner 意外退出的情况。主动发送应在块内 `await` 完成；消息处理器也可以在块内 `yield event.reply(...)` 或 `return event.reply(...)`，Host 会保护当前事件尚未处理的回复。不要把引用带出块交给后台任务，或在退出后才开始发送。
 
 需要跨事件使用时，可指定 `lifetime=timedelta(minutes=15)`（从 `datetime` 导入），或用 `lifetime="temporary"` 保存一小时。省略 `lifetime` 或使用 `"persistent"` 则持久保存，和消息段自动上传的默认行为一致。
 
-不再需要时，可用 `await self.ctx.assets.release(ref)` 释放新版 Host 为当前插件创建的资产引用。旧版 Host 写入的资产没有所有者记录，插件无法主动删除。已交付给 Agent 或写入对话历史的附件由 Core 留存，不受 `release()` 影响。`download()` 返回的 Runner 本地文件仍由调用方自行删除。
+不再需要时，可用 `await self.context.assets.release(ref)` 释放新版 Host 为当前插件创建的资产引用。旧版 Host 写入的资产没有所有者记录，插件无法主动删除。已交付给 Agent 或写入对话历史的附件由 Core 留存，不受 `release()` 影响。`download()` 返回的 Runner 本地文件仍由调用方自行删除。
 
 ## Handler Result 与 Yield
 
@@ -656,11 +647,11 @@ hooks、生命周期和 Tool handler 不使用该 yield 协议。
 
 ## PluginContext
 
-`self.ctx` 始终具有稳定的类型形状。服务不会因为 capability 未授予而从对象上消失：
+`self.context` 始终具有稳定的类型形状。服务不会因为 capability 未授予而从对象上消失：
 
 ```python
-if self.ctx.capabilities.has("llm.generate"):
-    response = await self.ctx.llm.generate(
+if self.context.capabilities.has("llm.generate"):
+    response = await self.context.llm.generate(
         "Summarize this conversation.",
         umo=event.umo,
     )
@@ -679,16 +670,16 @@ Host 按版本和依赖顺序启动插件，并保护被依赖的提供方；可
 
 ```python
 from typing import Protocol
-from astrbot_sdk import Plugin, lifecycle, service_contract
+from astrbot_sdk import Star, lifecycle, service_contract
 
 @service_contract("lookup")
 class Lookup(Protocol):
     async def find(self, text: str) -> list[str]: ...
 
-class SearchPlugin(Plugin):
+class SearchPlugin(Star):
     @lifecycle.startup
     async def start(self):
-        self.ctx.service.provide((Lookup, self))  # service.provide
+        self.context.service.provide((Lookup, self))  # service.provide
 
     async def find(self, text: str) -> list[str]:
         return [text]
@@ -705,11 +696,6 @@ if await ctx.service.probe("acme/search", "lookup"):  # service.call
 启动期间 `require` 不等待。需要自动重绑时，用 `@requires_services([ServiceRequirement("search", "acme/search", "lookup")])`
 装饰组件，在启动时调用 `ctx.service.attach(component)`；`on_services_ready()` 前注入 `component.search`，
 `on_services_lost()` 前移除。两个回调均为异步。
-
-### 主动发送流式消息
-
-在当前事件内调用 `await ctx.messages.send_streaming(chunks())`，需要 `message.send`；
-`chunks()` 是按需产生消息内容的异步生成器，实际投递取决于适配器的流式支持。
 
 ### Host 版本、模型和视图
 
@@ -745,8 +731,8 @@ Host 错误通过 stdio 和 WebSocket 映射为相同的 SDK 异常。
 
 | 旧版 | 新版 |
 | --- | --- |
-| `Star` | `Plugin` |
-| `self.context` | `self.ctx` |
+| `astrbot.api.star.Star` | `astrbot_sdk.Star` |
+| `self.context` | `self.context`（`PluginContext`） |
 | `AstrMessageEvent` | `MessageEvent` |
 | `filter.command` | `on.command` |
 | 空函数式 `filter.command_group` | `on.command("group subcommand")` 完整路径 |
@@ -755,14 +741,15 @@ Host 错误通过 stdio 和 WebSocket 映射为相同的 SDK 异常。
 | `filter.llm_tool` | `on.tool` |
 | Pipeline hook 装饰器 | `hooks.*` |
 | `initialize()`、`terminate()` | `lifecycle.startup`、`lifecycle.shutdown` |
-| `event.message_str`、`event.get_message_str()` | `event.message_str`、`event.get_message_str()` |
-| `event.get_messages()`、`event.get_message_type()` | 同名方法，返回 SDK 消息段或枚举 |
-| `event.get_sender_id()`、`event.get_sender_name()`、`event.role` | 同名接口 |
-| `event.is_private_chat()`、`event.get_platform_name()`、`event.get_platform_id()` | 同名方法 |
+| `event.message_str`、`event.get_message_str()` | `event.get_message_str()` |
+| `event.get_messages()`、`event.get_message_type()` | `event.message.chain`、`event.message.type` |
+| `event.get_sender_id()`、`event.get_sender_name()`、`event.role` | `event.message.sender.id`、`event.message.sender.name`、`event.message.role` |
+| `event.is_private_chat()` | `event.message.type == MessageType.PRIVATE` |
+| `event.get_platform_name()`、`event.get_platform_id()` | `event.platform.type`、`event.platform.id` |
 | `event.plain_result(text)` | `event.reply(text)` 或直接返回、`yield` 文本 |
 | `event.chain_result(chain)` | `event.reply(chain)` 或直接返回、`yield` `MessageChain` |
 | `event.image_result(path)` | `event.reply(Image.from_file(path))` |
-| `event.unified_msg_origin`、`event.session` | `event.unified_msg_origin`、`event.umo` |
+| `event.unified_msg_origin`、`event.session` | `str(event.umo)`、`event.umo` |
 | `event.send(...)` | `ctx.messages.send(event.umo, ...)` |
 | Host manager、Provider、Platform 对象 | 对应的类型化 `ctx.*` 服务 |
 
@@ -775,7 +762,7 @@ Host 错误通过 stdio 和 WebSocket 映射为相同的 SDK 异常。
 - raw platform event 和原生 action；
 - Host Manager、Provider、Platform 或插件实例；
 - 运行时新增 command、message handler 或 hook；
-- 修改 `agent_start`/`agent_end`、`message_sent` 阶段的 Pipeline 数据；
+- 修改 `agent_start`/`agent_end`、`after_message_send` 阶段的 Pipeline 数据；
 - 从 Tool、hook 或生命周期方法 `yield` 消息结果。
 
 ## 判断模型、会话 Agent 与交互
@@ -801,7 +788,7 @@ Question / Answer 类型位于 `astrbot_sdk.decision`，支持 choice、boolean�
 该 Runner 提交的未完成 turn。
 
 `ctx.conversations` 使用 Core 的对话接口。用
-`get_curr_conversation_id(event.unified_msg_origin)` 取得选中的对话 ID，
+`get_curr_conversation_id(str(event.umo))` 取得选中的对话 ID，
 再用 `get_conversation(umo, cid)` 读取对话。返回对象的 `cid` 是对话
 ID，`history` 是 JSON 字符串。使用 `append_message(content, cid=cid)`
 追加用户消息，使用 `append_plugin_event(event_type, data, cid=cid)` 写入

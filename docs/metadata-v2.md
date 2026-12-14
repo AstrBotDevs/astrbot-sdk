@@ -69,11 +69,17 @@ v2 保留当前字段及语义：
 | 字段 | 必需 | 说明 |
 | --- | --- | --- |
 | `api` | 是 | 第一阶段固定为 `sdk` |
-| `entrypoint` | 是 | `<module>:<Plugin 子类>`，模块路径相对插件根目录 |
+| `entrypoint` | 是 | `<module>:<Star 子类>`，模块路径相对插件根目录 |
 | `sdk_version` | 是 | 插件兼容的 `astrbot-sdk` PEP 440 版本范围 |
 | `language` | 否 | 插件 Runner 的实现语言：`python`（默认）/ `java` / `go` / `rust` |
 
 例如 `main:GreetingPlugin` 表示导入 `main` 模块中的 `GreetingPlugin`。
+
+插件作者在 `runtime.sdk_version` 中填写实际测试过的 SDK 包版本范围。
+例如，要求 0.1.1 起的修复时可以填写 `">=0.1.1,<0.2"`。Runner 导入插件前
+会检查已安装的包版本。该字段不会安装或升级依赖。只有依赖特定 AstrBot
+版本时才需要另外写 `astrbot_version`。Core 支持的 SDK API 级别由
+[握手协议](./protocol-v1.md) 检查，插件无需维护功能列表。
 
 `language` 已进入契约以便后续多语言 SDK 横向扩展；当前仅 `python`
 有 Runner 实现，声明其他语言的插件在启动时被 Host 以明确错误拒绝，
@@ -81,7 +87,7 @@ v2 保留当前字段及语义：
 
 运行模式和 transport 不写入插件元数据：
 
-- 新版插件默认隔离运行，用户可以改为非隔离运行。
+- SDK 插件由独立 Runner 执行。
 - stdio 或 WebSocket 由 Host 按部署方式选择。
 - 同一插件代码不能依赖具体 transport。
 

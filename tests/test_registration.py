@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from astrbot_sdk import Plugin, lifecycle, on
+from astrbot_sdk import Star, lifecycle, on
 from astrbot_sdk.errors import (
     DuplicateHandlerID,
     InvalidHandlerSignature,
@@ -14,7 +14,7 @@ from astrbot_sdk.registration import HandlerKind, discover_handlers
 
 
 def test_command_registration_is_static_and_uses_docstring() -> None:
-    class TestPlugin(Plugin[None]):
+    class TestPlugin(Star[None]):
         @on.command("math   add", aliases={"math sum"}, priority=5)
         async def add(self, left: int, right: int) -> int:
             """Add two integers.
@@ -40,7 +40,7 @@ def test_grouped_command_alias_requires_the_full_parent_path(alias: str) -> None
 
 
 def test_message_registration_serializes_compiled_regex() -> None:
-    class TestPlugin(Plugin[None]):
+    class TestPlugin(Star[None]):
         @on.message(regex=re.compile(r"^hello$", re.IGNORECASE))
         async def hello(self) -> None:
             return None
@@ -55,7 +55,7 @@ def test_message_registration_serializes_compiled_regex() -> None:
 def test_sync_handler_is_rejected() -> None:
     with pytest.raises(InvalidHandlerSignature):
 
-        class TestPlugin(Plugin[None]):
+        class TestPlugin(Star[None]):
             @on.command("hello")
             def hello(self) -> str:
                 return "hello"
@@ -64,7 +64,7 @@ def test_sync_handler_is_rejected() -> None:
 def test_multiple_registration_decorators_are_rejected() -> None:
     with pytest.raises(InvalidPluginDefinition, match="one SDK registration"):
 
-        class TestPlugin(Plugin[None]):
+        class TestPlugin(Star[None]):
             @on.command("hello")
             @on.message()
             async def hello(self) -> None:
@@ -72,7 +72,7 @@ def test_multiple_registration_decorators_are_rejected() -> None:
 
 
 def test_duplicate_handler_id_is_rejected() -> None:
-    class TestPlugin(Plugin[None]):
+    class TestPlugin(Star[None]):
         @on.command("one", id="same")
         async def one(self) -> None:
             return None
@@ -86,7 +86,7 @@ def test_duplicate_handler_id_is_rejected() -> None:
 
 
 def test_lifecycle_registration_uses_reserved_kind() -> None:
-    class TestPlugin(Plugin[None]):
+    class TestPlugin(Star[None]):
         @lifecycle.startup
         async def prepare(self) -> None:
             return None
@@ -100,7 +100,7 @@ def test_lifecycle_registration_uses_reserved_kind() -> None:
 def test_lifecycle_signature_is_checked_at_definition_time() -> None:
     with pytest.raises(InvalidHandlerSignature, match="invalid signature"):
 
-        class TestPlugin(Plugin[None]):
+        class TestPlugin(Star[None]):
             @lifecycle.shutdown
             async def shutdown(self) -> None:
                 return None
@@ -109,7 +109,7 @@ def test_lifecycle_signature_is_checked_at_definition_time() -> None:
 def test_lifecycle_cannot_yield() -> None:
     with pytest.raises(InvalidHandlerSignature, match="async generator"):
 
-        class TestPlugin(Plugin[None]):
+        class TestPlugin(Star[None]):
             @lifecycle.startup
             async def startup(self):
                 yield None

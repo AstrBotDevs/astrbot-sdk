@@ -1,7 +1,5 @@
 # Runner 协议 v1
 
-状态：已实现最小版本。
-
 本文定义 Host 与新版插件 Runner 之间的第一版协议。Host 和 Runner
 是同一条双向连接上的两个 Peer。stdio 和 WebSocket 必须复用相同的
 frame 与调用语义。
@@ -49,6 +47,10 @@ frame 与调用语义。
 发起方，handler invocation 使用 `host-invoke:` 前缀。`response`、`error`
 和 `cancel` 必须复用原请求 ID。
 
+Host 发起插件回调时可以在 request 顶层附带 `invocation_id`，由 1 到 64 个
+ASCII 字母或数字组成。Core 的调用记录、Trace 和 Runner 的调试日志可用它
+关联同一次调用。这个字段不进入插件参数，也不参与路由、鉴权或帧匹配。
+
 `yield` 和 `ack` 不是普通 RPC 的流式响应。它们只用于 Host 发起的
 handler invocation。
 
@@ -63,6 +65,7 @@ Runner 启动后不立即导入插件。Host 首先发送：
   "method": "initialize",
   "params": {
     "protocol_versions": [1],
+    "sdk_api_versions": ">=0.1,<0.2",
     "config": {},
     "capabilities": [
       {"id": "message.receive", "scope": {}}
@@ -71,7 +74,9 @@ Runner 启动后不立即导入插件。Host 首先发送：
 }
 ```
 
-Runner 选择共同支持的协议版本，加载 `metadata.yaml` 和 entrypoint，注入实际 capability，执行 `lifecycle.startup`，然后返回：
+Runner 选择共同支持的协议版本，检查 Core 是否支持自己所需的 SDK API，
+再读取 `metadata.yaml` 并检查插件要求的 SDK 包版本。通过后才导入入口、
+注入权限并运行启动回调。成功响应示例如下。
 
 ```json
 {
@@ -79,6 +84,8 @@ Runner 选择共同支持的协议版本，加载 `metadata.yaml` 和 entrypoint
   "id": "init-1",
   "result": {
     "protocol_version": 1,
+    "sdk_version": "0.1.1",
+    "sdk_api_version": "0.1",
     "plugin": {
       "id": "astrbot/astrbot_plugin_example",
       "name": "astrbot_plugin_example",
@@ -91,7 +98,32 @@ Runner 选择共同支持的协议版本，加载 `metadata.yaml` 和 entrypoint
 }
 ```
 
-`schema_version` 是 `metadata.yaml` 版本；`protocol_version` 是 Host 与 Runner 的通信版本，两者独立演进。
+### 兼容性与升级顺序
+
+| 字段 | 管理什么 | 何时变化 |
+| --- | --- | --- |
+| `plugin.schema_version` | 插件清单的格式 | 清单有不兼容的结构变化 |
+| `protocol_version` | 帧、请求与应答的约定 | 通信机制发生不兼容变化 |
+| `sdk_version` | Runner 实际使用的 SDK 包版本 | 每次 SDK 发版 |
+| `sdk_api_version` | Runner 要求的 Host 接口级别，格式为主版本.次版本 | 新 SDK 依赖新的 Core 方法、参数或返回语义 |
+| `plugin.version` | 插件自身的版本 | 插件作者发布新版本 |
+
+Core 用 `sdk_api_versions` 声明它能完整支持的接口范围（PEP 440）。Host
+在首次连接和每次重连时检查 Runner 的响应，验证通过后才发布注册项。
+不支持的接口级别返回 `UNSUPPORTED_SDK_VERSION`，插件要求的包版本不匹配
+返回 `UNSUPPORTED_SDK_PACKAGE`。两个版本字段只给了一个或格式不对时
+返回 `INVALID_REQUEST`。握手成功仍需单独检查插件授权。
+
+协议 v1 的旧 Host 未提供范围时，Runner 只假定它支持 API 0.1。
+旧 Runner 同时省略两个版本字段时，Host 按 API 0.1 校验，包版本显示为未知。
+旧 Runner 可能在 Host 校验响应前执行过启动代码。部署时先升级 Core，
+再升级依赖新接口的 Runner，最后更新插件的最低 SDK 要求。
+仅修复 SDK 内部问题或新增纯本地辅助方法时可保持 API 级别不变。
+
+SDK 0.1.1 将插件的运行时字段对齐为 `PluginInfo.runtime_kind`。为支持两端独立升级，
+v1 的 `plugin.inspect` 和插件加载、卸载钩子仍传输 `runtime_mode`。
+SDK 解码时将 `isolated` 映射到 `PluginRuntimeKind.SDK`，将 `in_process`
+映射到 `PluginRuntimeKind.IN_PROCESS`。插件代码只需读取 `runtime_kind`。
 
 ## Runner 调用 Host
 
@@ -205,15 +237,16 @@ Runner 此时暂停生成器。Host 完成对应的下游 Pipeline 后发送：
 - Host 放弃消费 invocation 时发送 `cancel`。
 - 连接断开时 Runner 取消所有未完成 invocation。
 
-## 服务和消息流
+## 服务和消息事件
 
 `initialize` 可带 `astrbot_version`。响应的 `services` 是服务名到方法名列表的映射，
 `components` 按组件列出所需的字段、插件 ID 和服务 ID。Host 验证权限后统一发布。
 `service.call` 的 `require` 返回带注册代次的描述；`call` 时 Host 再检查代次和方法。
 Host 用 `invoke_service` 将参数或组件通知送至 Runner。两端复用协议值编码，无需插件自行转换。
 
-`message.send` 的 `send_streaming` 使用当前事件临时引用，Host 通过 `invoke.outbound` 消费一次性流。
-消费端逐块发送 `ack`，取消时关闭生成器。
+协议 v1 的事件仍按平铺字段传输。SDK 从 `message_ref.id`、`message`、`sender`、`timestamp` 等字段构造
+`event.message`，从 `platform_id` 和 `platform_type` 构造 `event.platform`。如果旧 Host 省略
+`platform_id` 或 `message_type`，Runner 使用 `umo` 中的相应值。
 
 ## DTO
 

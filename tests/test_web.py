@@ -12,17 +12,17 @@ from astrbot_sdk.web import WebRequestInfo
 from tests.test_stdio_transport import write_plugin
 
 PLUGIN = """
-from astrbot_sdk import Plugin
+from astrbot_sdk import Star
 from astrbot_sdk.web import WebResponse
 
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     from astrbot_sdk import on
 
     def __init__(self, ctx):
         super().__init__(ctx)
 
-        @self.ctx.web.route("/api/items/<item_id>", methods=["GET"])
+        @self.context.web.route("/api/items/<item_id>", methods=["GET"])
         async def get_item(request, item_id: str):
             return {
                 "id": item_id,
@@ -30,12 +30,12 @@ class TestPlugin(Plugin):
                 "user": request.username,
             }
 
-        @self.ctx.web.route("/api/echo", methods=["POST"])
+        @self.context.web.route("/api/echo", methods=["POST"])
         async def echo(request):
             body = await request.json()
             return WebResponse.json({"echo": body}, status=201)
 
-        @self.ctx.web.route("/api/stream", methods=["GET"])
+        @self.context.web.route("/api/stream", methods=["GET"])
         async def stream(request):
             async def events():
                 for i in range(3):
@@ -158,7 +158,7 @@ async def test_web_routes_end_to_end(tmp_path: Path) -> None:
 
 
 HELPER_PLUGIN = """
-from astrbot_sdk import Plugin
+from astrbot_sdk import Star
 from astrbot_sdk.web import (
     WebResponse,
     error_response,
@@ -168,33 +168,33 @@ from astrbot_sdk.web import (
 )
 
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     def __init__(self, ctx):
         super().__init__(ctx)
 
-        @self.ctx.web.route("/api/helpers/json", methods=["GET"])
+        @self.context.web.route("/api/helpers/json", methods=["GET"])
         async def json_helper(request):
             return json_response({"ok": True})
 
-        @self.ctx.web.route("/api/helpers/error", methods=["GET"])
+        @self.context.web.route("/api/helpers/error", methods=["GET"])
         async def error_helper(request):
             return error_response("nope", status_code=403)
 
-        @self.ctx.web.route("/api/helpers/sse", methods=["GET"])
+        @self.context.web.route("/api/helpers/sse", methods=["GET"])
         async def sse_helper(request):
             return stream_response(["data: a\\n\\n", "data: b\\n\\n"])
 
-        @self.ctx.web.route("/api/helpers/file", methods=["GET"])
+        @self.context.web.route("/api/helpers/file", methods=["GET"])
         async def file_helper(request):
-            return file_response(self.ctx.data_dir / "hello.txt")
+            return file_response(self.context.data_dir / "hello.txt")
 
-        @self.ctx.web.route("/api/helpers/starlette", methods=["GET"])
+        @self.context.web.route("/api/helpers/starlette", methods=["GET"])
         async def starlette_helper(request):
             from starlette.responses import JSONResponse
 
             return JSONResponse({"via": "starlette"}, status_code=202)
 
-        @self.ctx.web.route("/api/helpers/starlette-stream", methods=["GET"])
+        @self.context.web.route("/api/helpers/starlette-stream", methods=["GET"])
         async def starlette_stream_helper(request):
             from starlette.responses import StreamingResponse
 

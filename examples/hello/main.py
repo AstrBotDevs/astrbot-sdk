@@ -1,7 +1,7 @@
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
 
-class HelloPlugin(Plugin):
+class HelloPlugin(Star):
     @on.command("hello")
     async def hello(self, event: MessageEvent):
-        yield event.reply(f"Hello, {event.get_sender_name()}!")
+        yield event.reply(f"Hello, {event.message.sender.name}!")

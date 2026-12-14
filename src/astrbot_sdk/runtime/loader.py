@@ -25,7 +25,7 @@ from ..context import (
     HostCapabilityStreamInvoker,
     PluginContext,
     PluginInfo,
-    RuntimeMode,
+    PluginRuntimeKind,
 )
 from ..errors import (
     CapabilityDenied,
@@ -34,17 +34,19 @@ from ..errors import (
     InvalidRequest,
     NotFound,
     PluginImportError,
+    UnsupportedSDKPackage,
 )
 from ..events import MessageEvent
 from ..lifecycle import ConfigChangedEvent, ShutdownEvent
-from ..plugin import Plugin
+from ..messages import to_message_chain
 from ..registration import (
     HandlerKind,
     HandlerRegistration,
     discover_handlers,
 )
-from ..results import EventResult, MessageResult, Propagation, message_result
+from ..results import EventResult, MessageResult, Propagation
 from ..services import prepare_outbound_chain
+from ..star import Star
 from ..tools import ToolCallContext
 from .metadata import PluginMetadata, load_metadata
 
@@ -122,7 +124,7 @@ def _install_namespace(plugin_root: Path) -> str:
 def _resolve_entrypoint(
     metadata: PluginMetadata,
     plugin_root: Path,
-) -> type[Plugin[Any]]:
+) -> type[Star[Any]]:
     namespace = _install_namespace(plugin_root)
     module_name = f"{namespace}.{metadata.runtime.module}"
     importlib.invalidate_caches()
@@ -142,9 +144,9 @@ def _resolve_entrypoint(
             f"plugin entrypoint {metadata.runtime.entrypoint!r} was not found"
         ) from exc
 
-    if not inspect.isclass(entrypoint) or not issubclass(entrypoint, Plugin):
+    if not inspect.isclass(entrypoint) or not issubclass(entrypoint, Star):
         raise InvalidPluginDefinition(
-            f"{metadata.runtime.entrypoint!r} must point to a Plugin subclass"
+            f"{metadata.runtime.entrypoint!r} must point to a Star subclass"
         )
     return entrypoint
 
@@ -171,7 +173,7 @@ def _normalize_result(value: Any) -> EventResult | None:
     if value is None or isinstance(value, EventResult):
         return value
     try:
-        return message_result(value)
+        return MessageResult(message=to_message_chain(value))
     except (TypeError, ValueError) as exc:
         raise InvalidHandlerResult(
             f"handler returned unsupported value {type(value)!r}"
@@ -181,7 +183,7 @@ def _normalize_result(value: Any) -> EventResult | None:
 @dataclass(slots=True)
 class LoadedPlugin:
     metadata: PluginMetadata
-    instance: Plugin[Any]
+    instance: Star[Any]
     registrations: tuple[HandlerRegistration, ...]
     plugin_root: Path = Path(".")
     _registrations_by_id: Mapping[str, HandlerRegistration] = field(
@@ -212,7 +214,7 @@ class LoadedPlugin:
         registration = next(
             (
                 item
-                for item in self.instance.ctx.web.routes
+                for item in self.instance.context.web.routes
                 if item.route == request.route
             ),
             None,
@@ -223,7 +225,7 @@ class LoadedPlugin:
             raise InvalidRequest(
                 f"method {request.method} not allowed for {request.route}"
             )
-        facade = WebRequest(request, self.instance.ctx)
+        facade = WebRequest(request, self.instance.context)
         outcome = registration.handler(facade, **request.path_params)
         result = await outcome if inspect.isawaitable(outcome) else outcome
         info, chunks = await normalize_web_result(result)
@@ -331,7 +333,7 @@ class LoadedPlugin:
     async def start(self) -> None:
         if self._started:
             return
-        service = self.instance.ctx.service
+        service = self.instance.context.service
         service._starting = True
         try:
             await self._invoke_lifecycle(HandlerKind.LIFECYCLE_STARTUP)
@@ -340,8 +342,8 @@ class LoadedPlugin:
         self._started = True
 
     async def reconfigure(self, config: Any) -> None:
-        previous = self.instance.ctx.config
-        self.instance.ctx.config = config
+        previous = self.instance.context.config
+        self.instance.context.config = config
         await self._invoke_lifecycle(
             HandlerKind.LIFECYCLE_CONFIG_CHANGED,
             ConfigChangedEvent(previous=previous, current=config),
@@ -378,7 +380,7 @@ class LoadedPlugin:
             InvalidHandlerResult: The handler yields or returns an awaitable
                 instead of a plain value.
         """
-        handler: Callable[..., Any] | None = self.instance.ctx.dynamic_tools.get(
+        handler: Callable[..., Any] | None = self.instance.context.dynamic_tools.get(
             handler_id,
         )
         if handler is None:
@@ -390,9 +392,11 @@ class LoadedPlugin:
             handler = registration.handler
 
         umo = call.umo or (call.event.umo if call.event is not None else None)
-        token = self.instance.ctx._bind_ambient_umo(umo) if umo is not None else None
+        token = (
+            self.instance.context._bind_ambient_umo(umo) if umo is not None else None
+        )
         event_token = (
-            self.instance.ctx._bind_ambient_event(call.event)
+            self.instance.context._bind_ambient_event(call.event)
             if call.event is not None
             else None
         )
@@ -402,7 +406,7 @@ class LoadedPlugin:
             kwargs = dict(args)
             if parameters and _is_tool_context_param(parameters[0]):
                 # Attach the live plugin context; it never crosses the protocol.
-                call = dataclasses.replace(call, ctx=self.instance.ctx)
+                call = dataclasses.replace(call, ctx=self.instance.context)
                 outcome = handler(call, **kwargs)
             else:
                 outcome = handler(**kwargs)
@@ -417,9 +421,9 @@ class LoadedPlugin:
             return await outcome
         finally:
             if token is not None:
-                self.instance.ctx._reset_ambient_umo(token)
+                self.instance.context._reset_ambient_umo(token)
             if event_token is not None:
-                self.instance.ctx._reset_ambient_event(event_token)
+                self.instance.context._reset_ambient_event(event_token)
 
     async def invoke_hook(
         self,
@@ -461,7 +465,7 @@ class LoadedPlugin:
         if parameters and dto is not None:
             args.append(dto)
 
-        ctx = self.instance.ctx
+        ctx = self.instance.context
         umo_token = ctx._bind_ambient_umo(event.umo if event is not None else None)
         event_token = ctx._bind_ambient_event(event)
         try:
@@ -493,7 +497,7 @@ class LoadedPlugin:
         if isinstance(result, MessageResult):
             prepared = await prepare_outbound_chain(
                 result.message,
-                self.instance.ctx.assets,
+                self.instance.context.assets,
             )
             if prepared is not result.message:
                 return MessageResult(
@@ -531,9 +535,13 @@ class LoadedPlugin:
         ):
             args = args[1:]
         umo = event.umo if event is not None else None
-        token = self.instance.ctx._bind_ambient_umo(umo) if umo is not None else None
+        token = (
+            self.instance.context._bind_ambient_umo(umo) if umo is not None else None
+        )
         event_token = (
-            self.instance.ctx._bind_ambient_event(event) if event is not None else None
+            self.instance.context._bind_ambient_event(event)
+            if event is not None
+            else None
         )
         try:
             outcome = registration.handler(*args, **kwargs)
@@ -560,9 +568,9 @@ class LoadedPlugin:
             yield await self._prepare_result(_normalize_result(await outcome))
         finally:
             if token is not None:
-                self.instance.ctx._reset_ambient_umo(token)
+                self.instance.context._reset_ambient_umo(token)
             if event_token is not None:
-                self.instance.ctx._reset_ambient_event(event_token)
+                self.instance.context._reset_ambient_event(event_token)
 
 
 def load_plugin(
@@ -570,7 +578,7 @@ def load_plugin(
     *,
     config: Any = None,
     granted_capabilities: CapabilitySet | None = None,
-    runtime_mode: RuntimeMode = RuntimeMode.ISOLATED,
+    runtime_kind: PluginRuntimeKind = PluginRuntimeKind.SDK,
     logger: logging.Logger | None = None,
     host_capability_invoker: HostCapabilityInvoker | None = None,
     host_capability_stream_invoker: HostCapabilityStreamInvoker | None = None,
@@ -583,7 +591,7 @@ def load_plugin(
         Version(__version__),
         prereleases=True,
     ):
-        raise InvalidPluginDefinition(
+        raise UnsupportedSDKPackage(
             f"astrbot-sdk {__version__} does not satisfy {metadata.runtime.sdk_version}"
         )
 
@@ -604,7 +612,7 @@ def load_plugin(
             id=metadata.plugin_id,
             name=metadata.name,
             version=metadata.version,
-            runtime_mode=runtime_mode,
+            runtime_kind=runtime_kind,
         ),
         config=config,
         logger=logger or logging.getLogger(f"astrbot.plugin.{metadata.name}"),

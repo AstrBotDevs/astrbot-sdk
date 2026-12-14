@@ -4,9 +4,10 @@ from datetime import UTC, datetime
 
 from astrbot_sdk.events import (
     UMO,
+    IncomingMessage,
     MessageEvent,
-    MessageRef,
     MessageType,
+    PlatformInfo,
     Sender,
 )
 from astrbot_sdk.message_components import At, Plain, Record
@@ -16,17 +17,19 @@ from astrbot_sdk.results import Propagation
 
 def make_event() -> MessageEvent:
     return MessageEvent(
-        id="event-1",
         umo=UMO(
             platform_id="platform-1",
             message_type=MessageType.GROUP,
             session_id="group-1",
         ),
-        platform_type="aiocqhttp",
-        message_ref=MessageRef(id="message-1"),
-        message=MessageChain(Plain("hello"), At("42")),
-        sender=Sender(id="42", name="Moon"),
-        timestamp=datetime.now(UTC),
+        platform=PlatformInfo("platform-1", "aiocqhttp"),
+        message=IncomingMessage(
+            id="message-1",
+            chain=MessageChain(Plain("hello"), At("42")),
+            sender=Sender(id="42", name="Moon"),
+            timestamp=datetime.now(UTC),
+            type=MessageType.GROUP,
+        ),
     )
 
 
@@ -53,8 +56,8 @@ def test_event_reply_and_stop() -> None:
     assert reply.quote is True
     assert reply.propagation is Propagation.CONTINUE
     assert event.stop().propagation is Propagation.STOP
-    assert event.is_group is True
-    assert event.text == "hello"
+    assert event.message.type is MessageType.GROUP
+    assert event.get_message_str() == "hello"
 
 
 def test_record_keeps_runner_local_source() -> None:

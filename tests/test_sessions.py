@@ -8,13 +8,14 @@ from typing import Any
 import pytest
 
 from astrbot_sdk.capabilities import CapabilitySet
-from astrbot_sdk.context import PluginContext, PluginInfo, RuntimeMode
+from astrbot_sdk.context import PluginContext, PluginInfo, PluginRuntimeKind
 from astrbot_sdk.errors import HostUnavailable, InvalidRequest, RemoteHostError
 from astrbot_sdk.events import (
     UMO,
+    IncomingMessage,
     MessageEvent,
-    MessageRef,
     MessageType,
+    PlatformInfo,
     Sender,
 )
 from astrbot_sdk.message_components import Plain
@@ -30,17 +31,19 @@ from astrbot_sdk.services.sessions import (
 
 def make_event(text: str = "hello", sender_id: str = "42") -> MessageEvent:
     return MessageEvent(
-        id="event-1",
         umo=UMO(
             platform_id="platform-1",
             message_type=MessageType.GROUP,
             session_id="group-1",
         ),
-        platform_type="aiocqhttp",
-        message_ref=MessageRef(id="message-1"),
-        message=MessageChain(Plain(text)),
-        sender=Sender(id=sender_id, name="Moon"),
-        timestamp=datetime.now(UTC),
+        platform=PlatformInfo("platform-1", "aiocqhttp"),
+        message=IncomingMessage(
+            id="message-1",
+            chain=MessageChain(Plain(text)),
+            sender=Sender(id=sender_id, name="Moon"),
+            timestamp=datetime.now(UTC),
+            type=MessageType.GROUP,
+        ),
     )
 
 
@@ -68,7 +71,7 @@ def make_service(
             id="test/plugin",
             name="plugin",
             version="1.0.0",
-            runtime_mode=RuntimeMode.ISOLATED,
+            runtime_kind=PluginRuntimeKind.SDK,
         ),
         config={},
         logger=__import__("logging").getLogger("test"),
@@ -192,7 +195,7 @@ async def test_next_returns_delivered_event_without_rearm_when_queued() -> None:
         waiter_id = next(iter(sessions._waiters))
         sessions._deliver(waiter_id, make_event(text="answer"))
         got = await session.next()
-        assert got.text == "answer"
+        assert got.get_message_str() == "answer"
     # register + stop only; the queued event must not trigger a rearm call.
     assert [call[1] for call in host.calls] == ["register", "stop"]
 
@@ -263,7 +266,7 @@ async def test_ask_sends_message_then_waits() -> None:
         await asyncio.sleep(0)
         sessions._deliver(waiter_id, make_event(text="reply"))
         got = await task
-        assert got.text == "reply"
+        assert got.get_message_str() == "reply"
 
     operations = [call[1] for call in host.calls if call[0] == "message.send"]
     assert operations == ["send"]

@@ -7,12 +7,14 @@ import pytest
 import yaml
 
 from astrbot_sdk.capabilities import CapabilitySet
+from astrbot_sdk.context import PluginRuntimeKind
 from astrbot_sdk.errors import CapabilityDenied, InvalidPluginDefinition
 from astrbot_sdk.events import (
     UMO,
+    IncomingMessage,
     MessageEvent,
-    MessageRef,
     MessageType,
+    PlatformInfo,
     Sender,
 )
 from astrbot_sdk.message_components import Plain
@@ -54,13 +56,15 @@ def write_plugin(
 
 def make_event() -> MessageEvent:
     return MessageEvent(
-        id="event-1",
         umo=UMO("platform-1", MessageType.PRIVATE, "user-1"),
-        platform_type="webchat",
-        message_ref=MessageRef("message-1"),
-        message=MessageChain(Plain("hello")),
-        sender=Sender("user-1", "Moon"),
-        timestamp=datetime.now(UTC),
+        platform=PlatformInfo("platform-1", "webchat"),
+        message=IncomingMessage(
+            id="message-1",
+            chain=MessageChain(Plain("hello")),
+            sender=Sender("user-1", "Moon"),
+            timestamp=datetime.now(UTC),
+            type=MessageType.PRIVATE,
+        ),
     )
 
 
@@ -70,6 +74,7 @@ def test_repository_example_loads() -> None:
     loaded = load_plugin(example_root)
 
     assert loaded.metadata.name == "astrbot_plugin_hello_sdk"
+    assert loaded.instance.context.plugin.runtime_kind is PluginRuntimeKind.SDK
     assert loaded.get_handler("hello").spec.path == "hello"
 
 
@@ -81,10 +86,10 @@ async def test_loads_plugin_and_preserves_yield_resume_boundary(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, lifecycle, on
+from astrbot_sdk import Star, lifecycle, on
 from astrbot_sdk.results import Propagation
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @lifecycle.startup
     async def startup(self):
         self.steps = ["startup"]
@@ -142,9 +147,9 @@ async def test_coroutine_message_like_return_is_normalized(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("ping")
     async def ping(self):
         return "pong"
@@ -164,12 +169,12 @@ async def test_command_without_event_keeps_ambient_context(tmp_path: Path) -> No
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("greet")
     async def greet(self, name: str, times: int = 1):
-        self.seen = self.ctx._ambient_event(), self.ctx._ambient_umo()
+        self.seen = self.context._ambient_event(), self.context._ambient_umo()
         return name * times
 """,
     )
@@ -178,8 +183,8 @@ class TestPlugin(Plugin):
     replies = [r async for r in loaded.invoke("greet", event, name="hi")]
     assert replies[0].message.text == "hi"
     assert loaded.instance.seen == (event, event.umo)
-    assert loaded.instance.ctx._ambient_event() is None
-    assert loaded.instance.ctx._ambient_umo() is None
+    assert loaded.instance.context._ambient_event() is None
+    assert loaded.instance.context._ambient_umo() is None
 
     replies = [r async for r in loaded.invoke("greet", "ok", 2)]
     assert replies[0].message.text == "okok"
@@ -191,10 +196,10 @@ def test_relative_imports_are_scoped_to_plugin_namespace(tmp_path: Path) -> None
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 from .helper import VALUE
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("value")
     async def value(self):
         return VALUE
@@ -218,9 +223,9 @@ def test_namespace_spec_mirrors_real_package(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin
+from astrbot_sdk import Star
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     pass
 """,
     )
@@ -248,9 +253,9 @@ def test_required_capability_must_be_granted(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.message()
     async def message(self, event):
         return None
@@ -273,9 +278,9 @@ def test_denied_optional_capability_disables_handler(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("ping")
     async def ping(self):
         return "pong"
@@ -297,9 +302,9 @@ def test_handler_capability_must_be_declared(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.message()
     async def receive(self, event):
         return None

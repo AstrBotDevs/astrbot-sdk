@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import websockets
 
+from astrbot_sdk import __version__
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
 from astrbot_sdk.results import MessageResult
 from astrbot_sdk.runtime import RUNNER_TOKEN_ENV, WSPluginClient, WSPluginListener
@@ -81,9 +82,9 @@ async def test_ws_runner_round_trip_and_graceful_exit(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("hello")
     async def hello(self, event):
         event.set_extra("reply_count", 2)
@@ -98,6 +99,7 @@ class TestPlugin(Plugin):
             try:
                 handshake = await client.start()
                 assert handshake.name == "plugin_ws_echo"
+                assert handshake.sdk_version == __version__
                 assert {(h.id, h.kind.value) for h in handshake.handlers} == {
                     ("hello", "command")
                 }
@@ -135,12 +137,12 @@ async def test_ws_runner_can_call_host_during_handler_invocation(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("ask")
     async def ask(self):
-        result = await self.ctx._invoke_capability(
+        result = await self.context._invoke_capability(
             "llm.generate",
             "generate",
             {"prompt": "hello"},
@@ -199,9 +201,9 @@ async def test_ws_listener_rejects_missing_and_wrong_tokens(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin
+from astrbot_sdk import Star
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     pass
 """,
     )

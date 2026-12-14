@@ -412,14 +412,14 @@ class _HooksNamespace:
         )
         return lambda handler: _attach_handler_spec(handler, spec)
 
-    def tool_call[HandlerT: Callable[..., Any]](
+    def before_tool_call[HandlerT: Callable[..., Any]](
         self,
         *,
         priority: int = 0,
         id: str | None = None,
         description: str | None = None,
     ) -> Callable[[HandlerT], HandlerT]:
-        """Hook before a tool call executes; may return ToolCallDecision."""
+        """Hook before a tool call executes."""
         spec = _hook_spec(
             HandlerKind.HOOK_TOOL_CALL,
             priority=priority,
@@ -428,7 +428,7 @@ class _HooksNamespace:
         )
         return lambda handler: _attach_handler_spec(handler, spec)
 
-    def tool_result[HandlerT: Callable[..., Any]](
+    def after_tool_call[HandlerT: Callable[..., Any]](
         self,
         *,
         priority: int = 0,
@@ -444,14 +444,14 @@ class _HooksNamespace:
         )
         return lambda handler: _attach_handler_spec(handler, spec)
 
-    def message_result[HandlerT: Callable[..., Any]](
+    def before_message_send[HandlerT: Callable[..., Any]](
         self,
         *,
         priority: int = 0,
         id: str | None = None,
         description: str | None = None,
     ) -> Callable[[HandlerT], HandlerT]:
-        """Hook before a message result is sent; may return MessageSendDecision."""
+        """Hook before a message is sent."""
         spec = _hook_spec(
             HandlerKind.HOOK_MESSAGE_RESULT,
             priority=priority,
@@ -460,7 +460,7 @@ class _HooksNamespace:
         )
         return lambda handler: _attach_handler_spec(handler, spec)
 
-    def message_sent[HandlerT: Callable[..., Any]](
+    def after_message_send[HandlerT: Callable[..., Any]](
         self,
         *,
         priority: int = 0,

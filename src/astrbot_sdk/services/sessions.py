@@ -60,7 +60,8 @@ class SenderSessionFilter(SessionFilter):
         """Return the UMO + sender session key."""
         umo = event.umo
         return (
-            f"{umo.platform_id}:{umo.message_type}:{umo.session_id}:{event.sender.id}"
+            f"{umo.platform_id}:{umo.message_type}:{umo.session_id}:"
+            f"{event.message.sender.id}"
         )
 
 

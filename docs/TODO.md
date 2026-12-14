@@ -62,6 +62,6 @@
 
 ## 兼容性
 
-- [ ] **Python 3.10 降级**：SDK 目前使用 PEP 695 语法（`class Plugin[ConfigT]`、
+- [ ] **Python 3.10 降级**：SDK 目前使用 PEP 695 语法（`class Star[ConfigT]`、
   `type` 语句），实际下限是 Python 3.12；市场承诺 3.10+。发布前改写降级，
   越早越便宜。

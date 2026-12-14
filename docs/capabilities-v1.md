@@ -196,7 +196,7 @@ class PluginContext(Generic[ConfigT]):
 
 SDK 返回的对象必须是不可变 DTO、值对象或带 ID 的 Ref。`ctx` 不返回 Host 中的 Manager、Provider、Platform、数据库模型或插件实例。
 
-`Plugin.config` 和 `Plugin.logger` 分别是 `ctx.config`、`ctx.logger` 的只读快捷入口。Host 服务不在 `Plugin` 上重复代理。
+`Star.config` 和 `Star.logger` 分别是 `ctx.config`、`ctx.logger` 的只读快捷入口。Host 服务不在 `Star` 上重复代理。
 
 `ctx.capabilities` 是 Host 最近一次同步的只读授权快照：
 
@@ -266,12 +266,6 @@ class MessageService:
         umo: UMO,
         content: MessageLike,
     ) -> SendReceipt: ...
-
-    async def react(
-        self,
-        message: MessageRef,
-        emoji: str,
-    ) -> None: ...
 ```
 
 UMO 是结构化、可持久化的消息会话值对象，不是需要解析的拼接字符串。插件可以构造 UMO；Host 在调用时校验目标、capability 和 scope。
@@ -281,8 +275,10 @@ UMO 是结构化、可持久化的消息会话值对象，不是需要解析的�
 ```python
 class MessageEvent:
     umo: UMO
-    platform_type: str
-    message: MessageChain
+    message: IncomingMessage
+    platform: PlatformInfo
+    command: CommandInvocation | None = None
+    is_wake: bool = False
 
     def reply(
         self,
@@ -295,7 +291,7 @@ class MessageEvent:
 
 `event.reply` 是纯 Result 构造操作，不产生立即发送的副作用。传播控制使用 `Propagation.CONTINUE` 或 `Propagation.STOP`。
 
-`event.umo.platform_id` 标识平台适配器实例，`event.platform_type` 表示适配器类型。二者都不提供 platform client、adapter 或原生 action 调用。
+`event.platform.id` 标识平台适配器实例，`event.platform.type` 表示适配器类型。二者都不提供 platform client、adapter 或原生 action 调用。
 
 `on.message` 产生的 filter spec 必须可序列化。任意 Python predicate 不能传给 Host。
 
@@ -383,7 +379,7 @@ SDK 将 `input` 追加在历史之后。非空字符串输入会转换成一条�
 ### Conversation
 
 `ctx.conversations` 沿用 AstrBot Core 的插件接口。消息处理器可用
-`event.unified_msg_origin` 取得 Core 格式的字符串 UMO。
+`str(event.umo)` 取得 Core 格式的字符串 UMO。
 
 | 方法 | 返回值 |
 |---|---|
@@ -531,10 +527,11 @@ class PluginRegistryService:
 | `on.command` | 默认可用 |
 | `on.message`、regex、消息类型 handler | `message.receive` |
 | `on.tool` | `llm.tool.register` |
-| `hooks.llm_request/llm_response/tool_call/tool_result` | `llm.observe`；修改或拦截需 `llm.modify` |
-| `hooks.agent_start/agent_end` | `llm.observe` |
-| `hooks.message_result` | `message.observe`；修改或拦截需 `message.modify` |
-| `hooks.message_sent` | `message.observe` |
+| `hooks.llm_request/llm_response/before_tool_call/after_tool_call` | `llm.observe`；修改需 `llm.modify` |
+| `hooks.agent_start/agent_end/waiting_llm_request/plugin_error` | `llm.observe` |
+| `hooks.before_message_send` | `message.observe`；修改需 `message.modify` |
+| `hooks.after_message_send` | `message.observe` |
+| `hooks.plugin_loaded/plugin_unloaded` | `plugin.inspect` |
 | Web route | `web.route` |
 | scheduled job | `scheduler.manage` |
 | `lifecycle.startup/config_changed/shutdown` | 默认可用 |

@@ -9,13 +9,14 @@ import pytest
 import yaml
 
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-from astrbot_sdk.context import PluginContext, PluginInfo, RuntimeMode
+from astrbot_sdk.context import PluginContext, PluginInfo, PluginRuntimeKind
 from astrbot_sdk.errors import CapabilityDenied, RemotePluginError
 from astrbot_sdk.events import (
     UMO,
+    IncomingMessage,
     MessageEvent,
-    MessageRef,
     MessageType,
+    PlatformInfo,
     Sender,
 )
 from astrbot_sdk.message_components import Plain
@@ -35,7 +36,7 @@ def make_context(
             id="test/plugin",
             name="plugin",
             version="1.0.0",
-            runtime_mode=RuntimeMode.ISOLATED,
+            runtime_kind=PluginRuntimeKind.SDK,
         ),
         config={},
         logger=__import__("logging").getLogger("test"),
@@ -146,9 +147,9 @@ def test_loader_grants_default_capabilities_and_data_dir(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("hello")
     async def hello(self):
         return "hi"
@@ -156,21 +157,23 @@ class TestPlugin(Plugin):
     )
     monkeypatch.setenv("ASTRBOT_SDK_DATA_DIR", str(tmp_path / "sdk-data"))
     loaded = load_plugin(plugin_root)
-    assert loaded.instance.ctx.capabilities.has("storage.kv")
+    assert loaded.instance.context.capabilities.has("storage.kv")
     expected = tmp_path / "sdk-data" / loaded.metadata.plugin_id.replace("/", "_")
-    assert loaded.instance.ctx.storage.data_dir == expected
+    assert loaded.instance.context.storage.data_dir == expected
     assert expected.is_dir()
 
 
 def make_event() -> MessageEvent:
     return MessageEvent(
-        id="event-1",
         umo=UMO("platform-1", MessageType.PRIVATE, "user-1"),
-        platform_type="webchat",
-        message_ref=MessageRef("message-1"),
-        message=MessageChain(Plain("/greet 2")),
-        sender=Sender("user-1", "Moon"),
-        timestamp=datetime.now(UTC),
+        platform=PlatformInfo("platform-1", "webchat"),
+        message=IncomingMessage(
+            id="message-1",
+            chain=MessageChain(Plain("/greet 2")),
+            sender=Sender("user-1", "Moon"),
+            timestamp=datetime.now(UTC),
+            type=MessageType.PRIVATE,
+        ),
     )
 
 
@@ -180,16 +183,16 @@ async def test_stdio_end_to_end_services_and_typed_params(tmp_path: Path) -> Non
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("greet")
     async def greet(self, event: MessageEvent, times: int, prefix: str = "hi"):
-        count = await self.ctx.storage.get("count", 0) + 1
-        await self.ctx.storage.set("count", count)
+        count = await self.context.storage.get("count", 0) + 1
+        await self.context.storage.set("count", count)
         for index in range(times):
-            yield event.reply(f"{prefix} {event.sender.name} #{count}.{index}")
-        await self.ctx.messages.send(event.umo, "done")
+            yield event.reply(f"{prefix} {event.message.sender.name} #{count}.{index}")
+        await self.context.messages.send(event.umo, "done")
 """,
         required_capabilities=("message.send",),
     )
@@ -252,9 +255,9 @@ async def test_stdio_rejects_unsupported_command_param_type(tmp_path: Path) -> N
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, on
+from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("bad")
     async def bad(self, items: list):
         return "bad"
