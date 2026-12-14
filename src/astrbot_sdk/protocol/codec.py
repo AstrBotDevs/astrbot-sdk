@@ -512,12 +512,18 @@ def _decode_media(data: Mapping[str, Any]) -> MediaSegment:
         raise InvalidRequest("invalid media segment payload") from exc
 
 
-def _encode_node_content(
+# Quotes and forwarded nodes can alternate within the same message tree.
+_MAX_SEGMENT_DEPTH = 32
+
+
+def _encode_children(
     segments: Sequence[MessageSegment],
     allow_unknown: bool,
+    depth: int,
 ) -> list[JSONValue]:
     return [
-        _encode_segment(segment, allow_unknown=allow_unknown) for segment in segments
+        _encode_segment(segment, allow_unknown=allow_unknown, depth=depth + 1)
+        for segment in segments
     ]
 
 
@@ -525,8 +531,11 @@ def _encode_segment(
     segment: MessageSegment,
     *,
     allow_unknown: bool,
+    depth: int = 0,
 ) -> JSONValue:
     """Encode one segment through the registry."""
+    if depth > _MAX_SEGMENT_DEPTH:
+        raise InvalidRequest("message segment nesting limit exceeded")
     if isinstance(segment, Plain):
         return {"type": "Plain", "text": segment.text}
     if isinstance(segment, At):
@@ -534,13 +543,17 @@ def _encode_segment(
     if isinstance(segment, AtAll):
         return {"type": "AtAll"}
     if isinstance(segment, Reply):
-        return {
+        reply: dict[str, JSONValue] = {
             "type": "Reply",
             "id": segment.id,
             "sender_id": segment.sender_id,
             "sender_name": segment.sender_name,
             "text": segment.text,
         }
+        # Only incoming events carry the referenced message body.
+        if allow_unknown and segment.chain:
+            reply["chain"] = _encode_children(segment.chain, allow_unknown, depth)
+        return reply
     if isinstance(segment, Face):
         return {"type": "Face", "id": segment.id}
     if isinstance(segment, Forward):
@@ -556,12 +569,12 @@ def _encode_segment(
             "type": "Node",
             "sender_id": segment.sender_id,
             "sender_name": segment.sender_name,
-            "content": _encode_node_content(segment.content, allow_unknown),
+            "content": _encode_children(segment.content, allow_unknown, depth),
         }
     if isinstance(segment, Nodes):
         return {
             "type": "Nodes",
-            "nodes": _encode_node_content(segment.nodes, allow_unknown),
+            "nodes": _encode_children(segment.nodes, allow_unknown, depth),
         }
     if isinstance(segment, UnknownSegment) and allow_unknown:
         return {
@@ -572,8 +585,12 @@ def _encode_segment(
     raise InvalidRequest(f"unsupported outbound message segment: {type(segment)!r}")
 
 
-def _decode_segment(data: Mapping[str, Any]) -> MessageSegment:
+def _decode_segment(data: Mapping[str, Any], depth: int = 0) -> MessageSegment:
     """Decode one segment, downgrading unknown types to UnknownSegment."""
+    if depth > _MAX_SEGMENT_DEPTH:
+        raise InvalidRequest("message segment nesting limit exceeded")
+    if not isinstance(data, Mapping):
+        raise InvalidRequest("invalid message segment payload")
     try:
         segment_type = data.get("type")
         if segment_type in {
@@ -602,6 +619,9 @@ def _decode_segment(data: Mapping[str, Any]) -> MessageSegment:
         if segment_type == "AtAll":
             return AtAll()
         if segment_type == "Reply":
+            chain = data.get("chain", [])
+            if not isinstance(chain, list):
+                raise TypeError
             return Reply(
                 id=str(data["id"]),
                 sender_id=(
@@ -615,6 +635,7 @@ def _decode_segment(data: Mapping[str, Any]) -> MessageSegment:
                     else None
                 ),
                 text=(str(data["text"]) if data.get("text") is not None else None),
+                chain=tuple(_decode_segment(item, depth + 1) for item in chain),
             )
         if segment_type == "Face":
             return Face(id=int(data["id"]))
@@ -633,13 +654,13 @@ def _decode_segment(data: Mapping[str, Any]) -> MessageSegment:
                     if data.get("sender_name") is not None
                     else None
                 ),
-                content=[_decode_segment(item) for item in content],
+                content=[_decode_segment(item, depth + 1) for item in content],
             )
         if segment_type == "Nodes":
             nodes_data = data["nodes"]
             if not isinstance(nodes_data, list):
                 raise TypeError
-            nodes = [_decode_segment(item) for item in nodes_data]
+            nodes = [_decode_segment(item, depth + 1) for item in nodes_data]
             if not all(isinstance(node, Node) for node in nodes):
                 raise TypeError
             return Nodes(nodes=nodes)
@@ -697,12 +718,7 @@ def decode_message_chain(data: list[Any]) -> MessageChain:
     Raises:
         InvalidRequest: A segment object is malformed.
     """
-    segments: list[MessageSegment] = []
-    for item in data:
-        if not isinstance(item, Mapping):
-            raise InvalidRequest("invalid message segment payload")
-        segments.append(_decode_segment(item))
-    return MessageChain(*segments)
+    return MessageChain(*(_decode_segment(item) for item in data))
 
 
 def encode_result(result: EventResult | None) -> JSONValue:

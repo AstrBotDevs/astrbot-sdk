@@ -67,14 +67,14 @@ class TestPlugin(Star):
     @on.command("ask")
     async def ask(self, event: MessageEvent, question: str):
         response = await self.context.llm.generate(question)
-        yield event.reply(f"once:{response.content}")
+        yield event.plain_result(f"once:{response.content}")
 
     @on.command("flow")
     async def flow(self, event: MessageEvent, question: str):
         chunks = []
         async for chunk in self.context.llm.stream(question):
             chunks.append(chunk.delta)
-        yield event.reply(f"streamed:{''.join(chunks)}")
+        yield event.plain_result(f"streamed:{''.join(chunks)}")
 """,
         required_capabilities=("llm.generate",),
     )
@@ -127,7 +127,7 @@ class TestPlugin(Star):
     @on.command("whoami")
     async def whoami(self, event: MessageEvent):
         response = await self.context.llm.generate("ping")
-        yield event.reply(response.content)
+        yield event.plain_result(response.content)
 """,
         required_capabilities=("llm.generate",),
     )
@@ -174,7 +174,7 @@ class TestPlugin(Star):
     @on.command("go")
     async def go(self, event: MessageEvent):
         response = await self.context.llm.run_agent(AgentRequest(input="hi"))
-        yield event.reply(response.text)
+        yield event.plain_result(response.text)
 """,
         required_capabilities=("llm.agent",),
     )
@@ -210,7 +210,7 @@ class TestPlugin(Star):
     @on.command("go")
     async def go(self, event: MessageEvent):
         response = await self.context.llm.run_agent(AgentRequest(input="hi"))
-        yield event.reply(response.text)
+        yield event.plain_result(response.text)
 """,
         required_capabilities=("llm.agent", "llm.generate"),
     )

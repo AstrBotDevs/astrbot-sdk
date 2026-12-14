@@ -8,7 +8,12 @@ import yaml
 
 from astrbot_sdk.capabilities import CapabilitySet
 from astrbot_sdk.context import PluginRuntimeKind
-from astrbot_sdk.errors import CapabilityDenied, InvalidPluginDefinition
+from astrbot_sdk.errors import (
+    CapabilityDenied,
+    InvalidHandlerResult,
+    InvalidPluginDefinition,
+    InvalidRequest,
+)
 from astrbot_sdk.events import (
     UMO,
     IncomingMessage,
@@ -40,7 +45,7 @@ def write_plugin(
         "runtime": {
             "api": "sdk",
             "entrypoint": "main:TestPlugin",
-            "sdk_version": ">=0.1,<0.2",
+            "sdk_version": ">=0.2,<0.3",
         },
         "capabilities": {
             "required": [{"id": item} for item in required],
@@ -79,6 +84,36 @@ def test_repository_example_loads() -> None:
 
 
 @pytest.mark.asyncio
+async def test_immediate_reply_requires_an_active_event_and_grant(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "reply"
+    write_plugin(
+        root,
+        """
+from astrbot_sdk import Star, on
+
+class TestPlugin(Star):
+    @on.command("send")
+    async def send(self, event):
+        await event.reply("now")
+
+    @on.command("old")
+    async def old(self, event):
+        yield event.reply("old")
+""",
+    )
+    loaded = load_plugin(root)
+    event = make_event()
+    with pytest.raises(CapabilityDenied, match="message.send"):
+        await anext(loaded.invoke("send", event))
+    with pytest.raises(InvalidRequest, match="active message event"):
+        await event.reply("late")
+    with pytest.raises(InvalidHandlerResult, match="event.chain_result"):
+        await anext(loaded.invoke("old", event))
+
+
+@pytest.mark.asyncio
 async def test_loads_plugin_and_preserves_yield_resume_boundary(
     tmp_path: Path,
 ) -> None:
@@ -98,9 +133,9 @@ class TestPlugin(Star):
     async def hello(self, event):
         try:
             self.steps.append("before-first")
-            yield event.reply("first")
+            yield event.plain_result("first")
             self.steps.append("after-first")
-            yield event.reply("stop", propagation=Propagation.STOP)
+            yield event.plain_result("stop", propagation=Propagation.STOP)
             self.steps.append("after-stop")
         finally:
             self.steps.append("closed")

@@ -172,6 +172,12 @@ def _filter_grants(
 def _normalize_result(value: Any) -> EventResult | None:
     if value is None or isinstance(value, EventResult):
         return value
+    if inspect.iscoroutine(value):
+        value.close()
+        raise InvalidHandlerResult(
+            "handler returned a coroutine; await event.reply(...) for immediate "
+            "delivery or return/yield event.chain_result(...) for the pipeline"
+        )
     try:
         return MessageResult(message=to_message_chain(value))
     except (TypeError, ValueError) as exc:
@@ -495,9 +501,12 @@ class LoadedPlugin:
         # Upload local media sources so outbound chains only carry asset
         # references or public URLs across the protocol.
         if isinstance(result, MessageResult):
+            ctx = self.instance.context
+            event = ctx._ambient_event()
             prepared = await prepare_outbound_chain(
                 result.message,
-                self.instance.context.assets,
+                ctx.assets,
+                lifetime="event" if event and event._source_token else "persistent",
             )
             if prepared is not result.message:
                 return MessageResult(

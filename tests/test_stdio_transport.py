@@ -44,7 +44,7 @@ def write_plugin(
                 "runtime": {
                     "api": "sdk",
                     "entrypoint": "main:TestPlugin",
-                    "sdk_version": ">=0.1,<0.2",
+                    "sdk_version": ">=0.2,<0.3",
                 },
                 "capabilities": {
                     "required": [
@@ -117,7 +117,7 @@ async def test_incompatible_host_rejected_before_plugin_import(tmp_path: Path) -
     marker = tmp_path / "imported"
     write_plugin(root, f"from pathlib import Path\nPath({str(marker)!r}).touch()")
     client = StdioPluginClient(root)
-    client.sdk_api_versions = ">=99"
+    client.sdk_api_versions = ">=0.1,<0.2"
     with pytest.raises(RemotePluginError, match="Runner requires SDK API") as exc:
         await client.start()
     assert exc.value.code == "UNSUPPORTED_SDK_VERSION"
@@ -155,14 +155,16 @@ async def test_stdio_runner_preserves_yield_ack_boundary(tmp_path: Path) -> None
         """
 from pathlib import Path
 
-from astrbot_sdk import Star, on
+from astrbot_sdk import MessageResult, Star, on
+from astrbot_sdk.message_components import Plain
+from astrbot_sdk.messages import MessageChain
 
 class TestPlugin(Star):
     @on.command("hello")
     async def hello(self, event):
-        yield event.reply("first")
+        yield MessageResult(message=MessageChain(Plain("first")), quote=True)
         Path(self.config["marker"]).write_text("resumed", encoding="utf-8")
-        yield event.reply("second")
+        yield event.plain_result("second")
 """,
     )
     client = StdioPluginClient(
@@ -183,6 +185,7 @@ class TestPlugin(Star):
         first = await anext(stream)
         assert isinstance(first, MessageResult)
         assert first.message.text == "first"
+        assert first.quote is True
         assert not marker.exists()
 
         second = await anext(stream)
@@ -295,7 +298,7 @@ from astrbot_sdk.results import Propagation
 class TestPlugin(Star):
     @on.command("stop")
     async def stop(self, event):
-        yield event.reply("stop", propagation=Propagation.STOP)
+        yield event.plain_result("stop", propagation=Propagation.STOP)
         Path(self.config["marker"]).write_text("invalid", encoding="utf-8")
 """,
     )

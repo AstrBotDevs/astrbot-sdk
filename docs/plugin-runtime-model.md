@@ -38,7 +38,7 @@ from astrbot_sdk.context import PluginRuntimeKind
 is_sdk = ctx.plugin.runtime_kind is PluginRuntimeKind.SDK
 ```
 
-从 0.1.0 升级时，请将 `info.runtime_mode` 改为 `info.runtime_kind`，将 `RuntimeMode.ISOLATED` 改为 `PluginRuntimeKind.SDK`，将 `RuntimeMode.IN_PROCESS` 改为 `PluginRuntimeKind.IN_PROCESS`。使用新字段的插件应在 `runtime.sdk_version` 中声明 `">=0.1.1,<0.2"`。
+从 0.1.0 升级时，请将 `info.runtime_mode` 改为 `info.runtime_kind`，将 `RuntimeMode.ISOLATED` 改为 `PluginRuntimeKind.SDK`，将 `RuntimeMode.IN_PROCESS` 改为 `PluginRuntimeKind.IN_PROCESS`。使用 SDK 0.2 的插件应在 `runtime.sdk_version` 中声明 `">=0.2,<0.3"`。
 
 Core 通过处理器的注册信息确定所属插件，包括交互卡片的归属。服务注册表统一检查服务归属、重复注册和异步方法。插件卸载后，之前获取的服务句柄失效。重新加载后需要重新获取句柄。
 
@@ -92,7 +92,8 @@ Host 启动一次插件调用
 
 基本语义：
 
-- `yield result`：提交结果，并把控制权交给后续 Pipeline；消息事件通常使用 `yield event.reply(...)`。
+- `yield result`：提交结果，并把控制权交给后续 Pipeline；消息事件通常使用 `yield event.chain_result(...)`。
+- `await event.reply(...)` 会立即发送，要求 `message.send` 授权，调用结束后处理器继续执行。
 - `yield` 或 `yield None`：不提交结果，只把控制权交给后续 Pipeline。
 - 插件停止、Host 取消、超时和异常必须跨 transport 传播。
 - 连接断开后，未完成的生成器必须被取消，不能静默继续运行。

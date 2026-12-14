@@ -75,12 +75,12 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | `ctx.assets.upload/download/temporary/release` | 在 Runner 与 Host 之间传输附件，指定保存时间或主动释放 |
 | `lifecycle.*` | 当前插件的加载、配置更新和卸载 |
 | `on.command` | 处理用户明确调用的插件命令 |
-| `event.reply` | 为当前消息事件构造回复 Result |
+| `event.plain_result`、`event.image_result`、`event.chain_result` | 为当前消息事件构造回复 Result |
 | `yield` | 把控制权交给后续 Pipeline |
 
 默认接口必须有插件级命名空间、大小限制和配额。插件数据目录是 Runner 本地路径；Host 不能直接使用该路径。SDK 在序列化消息时把本地图片、文件、音频和视频转换为 `AssetRef`。
 
-`event.reply` 不直接发送消息。插件通过 `yield event.reply(...)` 提交 Result，把控制权交给后续 Pipeline。直接返回或 `yield` 一个 `MessageLike` 具有相同的默认回复语义。这个过程不需要 `message.send`。
+通过 `return` 或 `yield` 提交 `MessageResult` 或 `MessageLike` 由 Core 流水线处理，无需 `message.send`。
 
 ## 第一阶段 Capability
 
@@ -88,7 +88,7 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 
 | Capability | 允许的行为 |
 | --- | --- |
-| `message.send` | 主动向一个 `UMO` 发送消息或 reaction；包括定时、后台和跨事件发送 |
+| `message.send` | 通过 `await event.reply(...)` 即时回复当前事件，或通过 `ctx.messages.send` 向指定 UMO 主动发送消息 |
 | `message.receive` | 注册 `on.message` handler，接收未明确调用插件的普通平台消息 |
 | `message.wait` | 认领一个会话的后续消息并拦截管线；多轮问答/向导的线性等待 |
 | `message.observe` | 只读观察消息发送 Pipeline，例如发送完成事件 |
@@ -280,16 +280,22 @@ class MessageEvent:
     command: CommandInvocation | None = None
     is_wake: bool = False
 
-    def reply(
-        self,
-        content: MessageLike,
-        *,
-        quote: bool = False,
+    def plain_result(
+        self, text: str, *, quote: bool = False,
         propagation: Propagation = Propagation.CONTINUE,
     ) -> MessageResult: ...
+    def image_result(
+        self, url_or_path: MediaSource, *, quote: bool = False,
+        propagation: Propagation = Propagation.CONTINUE,
+    ) -> MessageResult: ...
+    def chain_result(
+        self, content: MessageLike, *, quote: bool = False,
+        propagation: Propagation = Propagation.CONTINUE,
+    ) -> MessageResult: ...
+    async def reply(self, content: MessageLike, *, quote: bool = False) -> None: ...
 ```
 
-`event.reply` 是纯 Result 构造操作，不产生立即发送的副作用。传播控制使用 `Propagation.CONTINUE` 或 `Propagation.STOP`。
+`await event.reply(...)` 要求 `message.send` 授权和有效的当前事件引用。Host 调用原平台事件发送，不允许通过此接口指定其他会话。只有提交给流水线的结果可以用 `Propagation.STOP` 停止传播。
 
 `event.platform.id` 标识平台适配器实例，`event.platform.type` 表示适配器类型。二者都不提供 platform client、adapter 或原生 action 调用。
 
@@ -370,9 +376,20 @@ SDK 将 `input` 追加在历史之后。非空字符串输入会转换成一条�
 `generate(tools=("get_weather",))` 将本插件已注册且启用的工具提供给模型。
 `ChatResponse.tool_calls` 中每项含调用 ID、工具名、参数及可选的 Provider 附加数据。
 插件可以自行执行工具，再通过后续请求的 `messages` 传入助手的工具调用和对应结果。
-`ProviderInfo` 包含 ID、类型和模型名等公开字段。
+`current_provider` 和 `list_providers` 使用 `llm.generate` 权限，返回只读的 `ProviderInfo`。
+Host 从本地配置、模型元数据缓存和 Embedding Provider 的 `get_dim()` 读取以下信息。
+查询不会调用模型，也不会传递密钥、请求头或完整配置。
 
-`current_provider` 和 `list_providers` 只返回插件已获得对应模型 capability 的 Provider 类型。
+| 字段 | 含义 |
+| --- | --- |
+| `id`、`kind`、`model`、`provider_type` | 实例 ID、能力类型、实例使用的模型名和适配器类型 |
+| `modalities: tuple[str, ...]` | 聊天模型声明的能力，如 `image` 和 `tool_use`。空元组表示未声明，不能据此判定不支持 |
+| `dimension: int \| None` | Embedding 输出向量维度。未知或不适用时为 `None` |
+| `max_context_tokens: int \| None` | 聊天模型显式配置的上下文上限，未设置时读取本地模型缓存 |
+| `max_output_tokens: int \| None` | 本地模型缓存记录的输出上限。两个上限均可能为 `None`，不代表本次请求的预算 |
+
+`current_provider` 查询会话配置选中的实例。在 `hooks.llm_request` 内读取 `request.provider_id` 可以知道这一轮实际选中的实例，
+包括显式模型提供商选择和图片请求改道。
 
 不提供 `get_using_provider()` 或 `get_provider_by_id()` 形式的 Provider 代理。SDK 接口直接表达操作。
 
@@ -544,7 +561,7 @@ class PluginRegistryService:
 | --- | --- |
 | `context.send_message` | `ctx.messages.send` |
 | `event.unified_msg_origin`、`event.session` | `event.umo` |
-| `event.send` | `ctx.messages.send(event.umo, ...)` |
+| `await event.send(...)` | `await event.reply(...)` |
 | `session_waiter` | SDK 使用 `ctx.sessions.wait()` |
 | `filter.regex`、`filter.event_message_type` | `on.message` 的可序列化 filter |
 | LLM、Agent、Tool 和消息 Pipeline hook | `hooks.*` |

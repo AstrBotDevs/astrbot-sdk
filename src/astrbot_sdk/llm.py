@@ -38,12 +38,20 @@ class RerankResult:
 @register_protocol_dataclass
 @dataclass(frozen=True, slots=True)
 class ProviderInfo:
-    """Public metadata of one LLM provider instance."""
+    """Read-only, locally known metadata for a configured provider.
+
+    An empty modalities tuple means no capabilities were declared. Unknown
+    dimensions and token limits are None. No inference request is made.
+    """
 
     id: str
     kind: ProviderKind
     model: str | None
     provider_type: str
+    modalities: tuple[str, ...] = ()
+    dimension: int | None = None
+    max_context_tokens: int | None = None
+    max_output_tokens: int | None = None
 
 
 @register_protocol_dataclass

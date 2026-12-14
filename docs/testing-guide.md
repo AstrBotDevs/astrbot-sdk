@@ -86,7 +86,7 @@ schema_version: 2
 runtime:
   api: sdk
   entrypoint: main:HelloPlugin
-  sdk_version: ">=0.1,<0.2"
+  sdk_version: ">=0.2,<0.3"
 ```
 
 ## 6. 插件依赖隔离（per-plugin venv）

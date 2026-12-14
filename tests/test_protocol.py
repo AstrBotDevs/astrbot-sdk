@@ -33,6 +33,7 @@ from astrbot_sdk.protocol import (
     AckFrame,
     RequestFrame,
     decode_frame,
+    decode_message_chain,
     decode_message_event,
     decode_result,
     encode_frame,
@@ -53,7 +54,14 @@ def make_event() -> MessageEvent:
                 Plain("hello"),
                 At("42", "Moon"),
                 AtAll(),
-                Reply("previous"),
+                Reply(
+                    "previous",
+                    chain=(
+                        Image(AssetRef("quoted-image")),
+                        Reply("older"),
+                        UnknownSegment("PlatformCard", {"id": "quoted-card"}),
+                    ),
+                ),
                 Image(AssetRef("asset-1", media_type="image/png")),
                 Nodes([Node("42", [Plain("nested")], "Moon")]),
                 UnknownSegment("PlatformCard", {"id": "card-1"}),
@@ -140,6 +148,20 @@ def test_unknown_segment_is_inbound_only() -> None:
 
     encoded = encode_message_chain(chain, allow_unknown=True)
     assert encoded[0]["type"] == "Unknown"
+    quoted = MessageChain(Reply("original", chain=tuple(chain)))
+    assert encode_message_chain(quoted, allow_unknown=True)[0]["chain"] == encoded
+    assert "chain" not in encode_message_chain(quoted)[0]
+
+
+def test_reply_chain_rejects_malformed_and_unbounded_nesting() -> None:
+    quote = {"type": "Reply", "id": "previous"}
+    assert decode_message_chain([quote])[0].chain == ()
+    with pytest.raises(InvalidRequest, match="invalid message segment"):
+        decode_message_chain([{**quote, "chain": [None]}])
+    for _ in range(100):
+        quote = {"type": "Reply", "id": "previous", "chain": [quote]}
+    with pytest.raises(InvalidRequest, match="nesting limit"):
+        decode_message_chain([quote])
 
 
 def test_local_media_requires_asset_upload() -> None:

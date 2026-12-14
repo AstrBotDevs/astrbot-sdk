@@ -9,7 +9,8 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from .message_components import ButtonInteraction, UIInteraction
+from .errors import CapabilityDenied, InvalidRequest
+from .message_components import ButtonInteraction, Image, MediaSource, UIInteraction
 from .messages import MessageChain, MessageLike, to_message_chain
 from .protocol_registry import JSONValue
 from .results import EventResult, MessageResult, Propagation
@@ -124,16 +125,82 @@ class MessageEvent:
             self.message.chain.text if self._message_str is None else self._message_str
         )
 
-    def reply(
+    def chain_result(
         self,
         content: MessageLike,
         *,
         quote: bool = False,
         propagation: Propagation = Propagation.CONTINUE,
     ) -> MessageResult:
-        """Build a reply for the current message pipeline."""
+        """Build a result to return or yield through the message pipeline.
+
+        Args:
+            content: Text, a segment, a sequence of segments or a message chain.
+            quote: Request a reference to the incoming message.
+            propagation: Whether to continue processing after this result.
+
+        Returns:
+            A message result without any immediate send.
+        """
         return MessageResult(
             message=to_message_chain(content), quote=quote, propagation=propagation
+        )
+
+    def plain_result(
+        self,
+        text: str,
+        *,
+        quote: bool = False,
+        propagation: Propagation = Propagation.CONTINUE,
+    ) -> MessageResult:
+        """Build a plain text result for the message pipeline."""
+        return self.chain_result(text, quote=quote, propagation=propagation)
+
+    def image_result(
+        self,
+        url_or_path: MediaSource,
+        *,
+        quote: bool = False,
+        propagation: Propagation = Propagation.CONTINUE,
+    ) -> MessageResult:
+        """Build an image result from an HTTP(S) URL, file, bytes or asset."""
+        if isinstance(url_or_path, str) and not url_or_path.startswith(
+            ("https://", "http://")
+        ):
+            image = Image.from_file(url_or_path)
+        else:
+            image = Image(url_or_path)
+        return self.chain_result(image, quote=quote, propagation=propagation)
+
+    async def reply(self, content: MessageLike, *, quote: bool = False) -> None:
+        """Send immediately through the active platform event.
+
+        Args:
+            content: Text, segments or a message chain to send.
+            quote: Request a reference to the incoming message.
+
+        Raises:
+            InvalidRequest: This event is not active or its reference expired.
+            CapabilityDenied: The plugin lacks the message.send grant.
+        """
+        from .context import _AMBIENT_EVENT
+        from .services.assets import prepare_outbound_chain
+
+        binding = _AMBIENT_EVENT.get()
+        if binding is None or binding[1] is not self:
+            raise InvalidRequest("reply requires the active message event")
+        ctx = binding[0]
+        if not ctx.capabilities.has("message.send"):
+            raise CapabilityDenied("message.send was not granted")
+        if not self._source_token:
+            raise InvalidRequest("reply requires an active Host event")
+        chain = await prepare_outbound_chain(
+            to_message_chain(content), ctx.assets, lifetime="event"
+        )
+        await ctx._invoke_capability(
+            "message.send",
+            "reply",
+            {"source_token": self._source_token, "message": chain, "quote": quote},
         )
 
     def get_button_interaction(self) -> ButtonInteraction | None:

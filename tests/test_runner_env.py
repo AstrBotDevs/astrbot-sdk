@@ -90,7 +90,7 @@ class TestPlugin(Star):
             "MARKER_VAR",
         ]
         report = {key: os.environ.get(key) for key in keys}
-        yield event.reply(str(sorted(report.items())))
+        yield event.plain_result(str(sorted(report.items())))
 """,
     )
     monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")

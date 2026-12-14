@@ -10,6 +10,6 @@ astrbot_version: ">=5.0,<6"
 runtime:
   api: sdk
   entrypoint: main:HelloPlugin
-  sdk_version: ">=0.1,<0.2"
+  sdk_version: ">=0.2,<0.3"
 
 capabilities: {}

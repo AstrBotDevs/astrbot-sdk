@@ -125,7 +125,7 @@ def write_plugin(
                 "runtime": {
                     "api": "sdk",
                     "entrypoint": "main:TestPlugin",
-                    "sdk_version": ">=0.1,<0.2",
+                    "sdk_version": ">=0.2,<0.3",
                 },
                 "capabilities": {
                     "required": [
@@ -191,7 +191,9 @@ class TestPlugin(Star):
         count = await self.context.storage.get("count", 0) + 1
         await self.context.storage.set("count", count)
         for index in range(times):
-            yield event.reply(f"{prefix} {event.message.sender.name} #{count}.{index}")
+            yield event.plain_result(
+                f"{prefix} {event.message.sender.name} #{count}.{index}"
+            )
         await self.context.messages.send(event.umo, "done")
 """,
         required_capabilities=("message.send",),

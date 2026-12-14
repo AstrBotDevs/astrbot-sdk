@@ -65,7 +65,7 @@ Runner 启动后不立即导入插件。Host 首先发送：
   "method": "initialize",
   "params": {
     "protocol_versions": [1],
-    "sdk_api_versions": ">=0.1,<0.2",
+    "sdk_api_versions": ">=0.1,<0.3",
     "config": {},
     "capabilities": [
       {"id": "message.receive", "scope": {}}
@@ -84,8 +84,8 @@ Runner 选择共同支持的协议版本，检查 Core 是否支持自己所需�
   "id": "init-1",
   "result": {
     "protocol_version": 1,
-    "sdk_version": "0.1.1",
-    "sdk_api_version": "0.1",
+    "sdk_version": "0.2.0",
+    "sdk_api_version": "0.2",
     "plugin": {
       "id": "astrbot/astrbot_plugin_example",
       "name": "astrbot_plugin_example",
@@ -124,6 +124,8 @@ SDK 0.1.1 将插件的运行时字段对齐为 `PluginInfo.runtime_kind`。为�
 v1 的 `plugin.inspect` 和插件加载、卸载钩子仍传输 `runtime_mode`。
 SDK 解码时将 `isolated` 映射到 `PluginRuntimeKind.SDK`，将 `in_process`
 映射到 `PluginRuntimeKind.IN_PROCESS`。插件代码只需读取 `runtime_kind`。
+
+SDK API 0.2 增加了 `message.send` 能力的 `reply` 操作。输入包含当前事件的 `source_token`、编码后的 `message` 消息链和布尔值 `quote`（默认 `false`），不接受 `umo`。Host 只接受当前连接上仍有效的事件引用，发送完成后返回 `null`。缺少授权或引用失效时直接失败，不回退到主动发送。`send` 操作仍用于指定会话。
 
 ## Runner 调用 Host
 
@@ -247,6 +249,9 @@ Host 用 `invoke_service` 将参数或组件通知送至 Runner。两端复用�
 协议 v1 的事件仍按平铺字段传输。SDK 从 `message_ref.id`、`message`、`sender`、`timestamp` 等字段构造
 `event.message`，从 `platform_id` 和 `platform_type` 构造 `event.platform`。如果旧 Host 省略
 `platform_id` 或 `message_type`，Runner 使用 `umo` 中的相应值。
+
+`Reply` 可附带 `chain` 数组，缺少时按空数组处理。Host 在入站引用和转发中跳过循环引用，
+超过 8 层的部分省略。SDK 编解码拒绝超过 32 层的嵌套消息段。
 
 ## DTO
 

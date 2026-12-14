@@ -165,6 +165,11 @@ class LLMRequest(HookDTO):
     )
     _list_fields = frozenset({"contexts", "image_urls", "audio_urls"})
 
+    @property
+    def provider_id(self) -> str | None:
+        """Return the provider selected before this hook, if known to the Host."""
+        return self._values.get("provider_id")
+
 
 class LLMResponse(HookDTO):
     """Mutable view of an LLM response for hooks."""

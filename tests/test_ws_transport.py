@@ -88,8 +88,8 @@ class TestPlugin(Star):
     @on.command("hello")
     async def hello(self, event):
         event.set_extra("reply_count", 2)
-        yield event.reply("first")
-        yield event.reply("second")
+        yield event.plain_result("first")
+        yield event.plain_result("second")
 """,
     )
     async with ListenerHarness("secret-token") as harness:

@@ -21,7 +21,7 @@
 SDK 插件使用 `metadata.yaml` v2 和 `runtime.entrypoint` 指定 `Star`
 子类。SDK 的公开类型和装饰器由 `astrbot_sdk` 提供。
 
-`astrbot_sdk.Star` 是 SDK 插件基类。迁移进程内插件时，使用下文的映射替换 `filter`、`AstrMessageEvent`、`plain_result` 等接口。
+`astrbot_sdk.Star` 是 SDK 插件基类。迁移进程内插件时，使用下文的映射替换 `filter`、`AstrMessageEvent` 等接口。
 
 ## 最小插件
 
@@ -32,7 +32,7 @@ from astrbot_sdk import MessageEvent, Star, on
 class HelloPlugin(Star):
     @on.command("hello")
     async def hello(self, event: MessageEvent):
-        yield event.reply(f"Hello, {event.message.sender.name}!")
+        yield event.plain_result(f"Hello, {event.message.sender.name}!")
 ```
 
 `metadata.yaml` 的 `runtime.entrypoint` 指向一个 `Star` 子类。Runner 为每个插件创建一个实例，并在调用生命周期方法和 handler 前注入 `self.context`。
@@ -44,7 +44,7 @@ class HelloPlugin(Star):
 高频入口从顶层导出：
 
 ```python
-from astrbot_sdk import MessageEvent, Star, PluginContext, UMO, hooks, lifecycle, on
+from astrbot_sdk import MessageEvent, MessageResult, Star, PluginContext, UMO, hooks, lifecycle, on
 ```
 
 领域类型从稳定子模块导入：
@@ -53,7 +53,7 @@ from astrbot_sdk import MessageEvent, Star, PluginContext, UMO, hooks, lifecycle
 from astrbot_sdk.events import MessageType, SenderRole
 from astrbot_sdk.message_components import At, Image, Plain, Record, Reply
 from astrbot_sdk.messages import MessageChain
-from astrbot_sdk.results import EventResult, MessageResult, Propagation
+from astrbot_sdk.results import EventResult, Propagation
 ```
 
 `astrbot_sdk` 中未记录为 public 的模块不属于兼容承诺。新版插件不导入 `astrbot.core.*`。
@@ -101,7 +101,7 @@ class GreetingConfig(TypedDict):
 class GreetingPlugin(Star[GreetingConfig]):
     @on.command("greet")
     async def greet(self, event: MessageEvent):
-        yield event.reply(self.config["greeting"])
+        yield event.plain_result(self.config["greeting"])
 ```
 
 Host 以普通字典把配置传给 Runner。`self.config` 和 `self.context.config` 读取同一份
@@ -175,7 +175,7 @@ on.command(
 ```python
 @on.command("team jobs add", aliases=("team jobs plus",))
 async def add(self, event: MessageEvent, left: int, right: int = 2):
-    yield event.reply(str(left + right))
+    yield event.plain_result(str(left + right))
 ```
 
 Runner 在注册时读取方法签名，握手时把按顺序排列的业务参数交给 Host。Host 完成匹配与参数转换，再调用插件。通过别名触发时，`event.command.path` 仍为注册路径，`event.command.arguments` 包含转换后的参数和补齐的默认值。
@@ -283,7 +283,7 @@ async def audit_query(
 ```
 
 - `ToolCallContext` 不进入 Tool 参数 JSON Schema。
-- Tool 调用不一定来自消息事件；该对象不提供 `reply()`、传播控制或平台对象。
+- Tool 调用可能没有消息事件。当 `call.event is not None` 且已授予 `message.send` 时，可用 `await call.event.reply(...)` 直接回复用户。工具的返回值仍交给模型。
 - Tool 参数 Schema 来自 Python 类型注解和 `Annotated` 元数据。
 - 返回值可以是 `str`、JSON value 或 `ToolResult`。
 - Tool handler 不返回消息 Result，也不使用 `yield`。
@@ -343,6 +343,13 @@ async def shutdown(self, event: ShutdownEvent) -> None:
 | `hooks.plugin_unloaded()` | `plugin` | `plugin.inspect` | 只读 |
 
 `event` 是触发该阶段的 `MessageEvent`，没有关联消息时为 `None`。插件加载和卸载通知接收 `PluginInfo`。
+
+### 请求选用的模型提供商
+
+`hooks.llm_request` 提供只读的 `request.provider_id: str | None`。Core 在请求 Hook 前完成初始路由，
+因此它会反映本轮指定的提供商和图片请求选用的视觉提供商。后续失败重试可能切换实例。
+没有关联提供商的运行时或旧版 Host 返回 `None`。`request.model` 仍表示可选的模型名覆盖。
+`ctx.llm.list_providers(ProviderKind.CHAT)` 返回的 [ProviderInfo](./capabilities-v1.md#llm) 可按该 ID 匹配。
 
 ### 修改模型
 
@@ -423,13 +430,19 @@ class MessageEvent:
     def get_message_str(self) -> str: ...
     def get_extra(self, key: str | None = None, default: Any = None) -> Any: ...
     def set_extra(self, key: str, value: JSONValue) -> None: ...
-    def reply(
-        self,
-        content: MessageLike,
-        *,
-        quote: bool = False,
+    def plain_result(
+        self, text: str, *, quote: bool = False,
         propagation: Propagation = Propagation.CONTINUE,
     ) -> MessageResult: ...
+    def image_result(
+        self, url_or_path: MediaSource, *, quote: bool = False,
+        propagation: Propagation = Propagation.CONTINUE,
+    ) -> MessageResult: ...
+    def chain_result(
+        self, content: MessageLike, *, quote: bool = False,
+        propagation: Propagation = Propagation.CONTINUE,
+    ) -> MessageResult: ...
+    async def reply(self, content: MessageLike, *, quote: bool = False) -> None: ...
     def get_button_interaction(self) -> ButtonInteraction | None: ...
     def get_ui_interaction(self) -> UIInteraction | None: ...
     def view_result(
@@ -487,7 +500,21 @@ handler 会看到更新。处理期间发起的 Host 调用读取的是 Host 已
 - `set_result()`、`clear_result()` 等 Host 状态修改方法；
 - `send()` 或 `wait_next()`。
 
-当前事件回复使用 `event.reply()` 或直接返回、`yield` 一个 `MessageLike`。脱离当前事件主动发送使用 `ctx.messages.send(event.umo, ...)`。
+### 回复消息
+
+| 场景 | 写法 | 需要 `message.send` |
+| --- | --- | --- |
+| 命令或消息处理器提交结果给 Core 流水线 | `yield event.plain_result("你好")` | 否 |
+| 在当前事件上立即发送并等待平台调用完成 | `await event.reply("处理中", quote=True)` | 是 |
+| 后台任务或指定会话的主动发送 | `await self.context.messages.send(umo, "任务完成")` | 是 |
+
+`plain_result`、`image_result` 和 `chain_result` 同步构造 `MessageResult`。处理器可以 `return` 或 `yield`，并用 `propagation` 控制事件传播。`image_result` 接受 HTTP(S) URL、本地文件路径、`bytes` 和 `AssetRef`。`chain_result` 接受文本、单个消息段、消息段序列或 `MessageChain`。
+
+`await event.reply(content)` 接受与 `chain_result` 相同的消息内容，返回 `None`。它直接调用当前平台事件的发送方法，不进入结果流水线，不触发新一轮发送前后 Hook，也不改变事件传播。命令、消息处理器、带事件的工具和 Hook 都能调用它。事件处理结束后临时引用失效，缓存的事件或会话等待返回的消息快照不能用于即时回复。
+
+两种回复都可传 `quote=True` 请求引用原消息。Core 在有消息 ID 且消息链中没有显式 `Reply` 时添加引用，显示效果取决于平台。
+
+从 SDK 0.1 升级时，将 `yield event.reply(content)` 改成 `yield event.chain_result(content)`。使用 `return` 的处理器做同样替换。仅在需要立即发送时使用 `await event.reply(content)`。
 
 ## MessageChain 与消息段
 
@@ -528,6 +555,22 @@ MessageLike = (
 
 新版 SDK 沿用现有 AstrBot 消息段名称，不将它们重命名为 `Text`、`Mention`、`Quote` 或 `Audio`。
 
+`Reply.chain` 是平台随引用消息提供的消息段元组，可读取其中的图片、语音和文件。
+平台只给出引用 ID 或旧版 Host 没有提供引用内容时，该元组为空。SDK 不会主动查询原消息。
+出站发送 `Reply` 时仅引用原消息，若要发送其中的图片，请显式传入相应的 `Image`。
+
+```python
+from astrbot_sdk.message_components import Image, Reply
+
+quoted_images = [
+    part
+    for quote in event.message.chain
+    if isinstance(quote, Reply)
+    for part in quote.chain
+    if isinstance(part, Image)
+]
+```
+
 未知入站消息段转换为只读 `UnknownSegment`，保留段类型和可安全序列化的公开字段。第一阶段不能把 `UnknownSegment` 用于出站消息。
 
 ```python
@@ -539,7 +582,7 @@ message = MessageChain(
     Plain("Report"),
     Image.from_file("report.png"),
 )
-yield event.reply(message)
+yield event.chain_result(message)
 ```
 
 媒体消息段使用 `AssetRef`、公开 URL、Runner 本地文件或 bytes 构造：
@@ -556,11 +599,11 @@ Image.from_bytes(data, media_type="image/png")
 
 ### 资产生命周期
 
-只在当前事件中回复一张图，可以让 Host 在事件结束后回收：
+在当前事件中，`yield event.image_result(path)` 和 `await event.reply(Image.from_file(path))` 自动上传的临时文件由 Host 在事件结束后回收。显式上传时可以指定相同的生命周期。
 
 ```python
 ref = await self.context.assets.upload(path, lifetime="event")
-yield event.reply(Image(source=ref))
+yield event.image_result(ref)
 ```
 
 没有活动的 Host 事件时（例如定时任务），`"event"` 会抛出 `InvalidRequest`。若只用一次，可在代码块内完成发送：
@@ -570,7 +613,7 @@ async with self.context.assets.temporary(path, media_type="image/png") as ref:
     await self.context.messages.send(umo, Image(source=ref))
 ```
 
-退出代码块时 SDK 会请求释放，即使发生异常或任务取消。文件另有一小时的有效期，适用于 Runner 意外退出的情况。主动发送应在块内 `await` 完成；消息处理器也可以在块内 `yield event.reply(...)` 或 `return event.reply(...)`，Host 会保护当前事件尚未处理的回复。不要把引用带出块交给后台任务，或在退出后才开始发送。
+退出代码块时 SDK 会请求释放，即使发生异常或任务取消。文件另有一小时的有效期，适用于 Runner 意外退出的情况。主动发送应在块内 `await` 完成；消息处理器也可以在块内 `yield event.chain_result(...)` 或 `return event.chain_result(...)`，Host 会保护当前事件尚未处理的回复。不要把引用带出块交给后台任务，或在退出后才开始发送。
 
 需要跨事件使用时，可指定 `lifetime=timedelta(minutes=15)`（从 `datetime` 导入），或用 `lifetime="temporary"` 保存一小时。省略 `lifetime` 或使用 `"persistent"` 则持久保存，和消息段自动上传的默认行为一致。
 
@@ -595,7 +638,15 @@ class MessageResult(EventResult):
     quote: bool
 ```
 
-直接返回或 `yield` 一个 `MessageLike` 时，SDK 构造 `Propagation.CONTINUE` 的 `MessageResult`。
+直接返回或 `yield` 一个 `MessageLike` 时，SDK 构造 `Propagation.CONTINUE` 的 `MessageResult`。也可以直接提交 `MessageResult`。这里使用的是处理器返回类型，发送前 Hook 收到的可编辑对象定义在 `astrbot_sdk.hooks` 中。
+
+```python
+from astrbot_sdk import MessageResult
+from astrbot_sdk.message_components import Plain
+from astrbot_sdk.messages import MessageChain
+
+yield MessageResult(message=MessageChain(Plain("你好")), quote=True)
+```
 
 `on.command` 和 `on.message` handler 支持普通异步方法和异步生成器：
 
@@ -626,7 +677,7 @@ async def handler(...) -> AsyncIterator[MessageLike | EventResult | None]:
 需要引用原消息或停止传播时，使用显式 Result：
 
 ```python
-yield event.reply(
+yield event.plain_result(
     "Handled.",
     quote=True,
     propagation=Propagation.STOP,
@@ -746,11 +797,11 @@ Host 错误通过 stdio 和 WebSocket 映射为相同的 SDK 异常。
 | `event.get_sender_id()`、`event.get_sender_name()`、`event.role` | `event.message.sender.id`、`event.message.sender.name`、`event.message.role` |
 | `event.is_private_chat()` | `event.message.type == MessageType.PRIVATE` |
 | `event.get_platform_name()`、`event.get_platform_id()` | `event.platform.type`、`event.platform.id` |
-| `event.plain_result(text)` | `event.reply(text)` 或直接返回、`yield` 文本 |
-| `event.chain_result(chain)` | `event.reply(chain)` 或直接返回、`yield` `MessageChain` |
-| `event.image_result(path)` | `event.reply(Image.from_file(path))` |
+| `event.plain_result(text)` | `event.plain_result(text)` 或直接返回、`yield` 文本 |
+| `event.chain_result(chain)` | `event.chain_result(chain)` 或直接返回、`yield` `MessageChain` |
+| `event.image_result(path)` | `event.image_result(path)` |
 | `event.unified_msg_origin`、`event.session` | `str(event.umo)`、`event.umo` |
-| `event.send(...)` | `ctx.messages.send(event.umo, ...)` |
+| `await event.send(...)` | `await event.reply(...)` |
 | Host manager、Provider、Platform 对象 | 对应的类型化 `ctx.*` 服务 |
 
 这张表描述源码迁移，不表示两套接口可以在同一个插件中混用。旧插件继续由 AstrBot 自己的进程内加载器运行。

@@ -66,7 +66,7 @@ def write_plugin(plugin_root: Path, source: str) -> None:
                 "runtime": {
                     "api": "sdk",
                     "entrypoint": "main:TestPlugin",
-                    "sdk_version": ">=0.1,<0.2",
+                    "sdk_version": ">=0.2,<0.3",
                 },
             }
         ),
@@ -290,7 +290,7 @@ from astrbot_sdk.message_components import Image
 class TestPlugin(Star):
     @on.command("pic")
     async def pic(self, event: MessageEvent):
-        yield event.reply(Image.from_bytes(b"fake-png", media_type="image/png"))
+        yield event.chain_result(Image.from_bytes(b"fake-png", media_type="image/png"))
 """,
     )
     uploads: list[dict[str, Any]] = []

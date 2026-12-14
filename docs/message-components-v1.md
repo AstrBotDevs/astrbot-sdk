@@ -67,12 +67,13 @@ Image(source=AssetRef(id="ast_..."))               # 复用已有资产
 
 SDK 在以下时机把本地来源替换为 `AssetRef`：
 
-- Result 序列化（`yield event.reply(...)`、handler return）；
+- 处理器提交 Result 时（如 `yield event.image_result(path)`）
+- 调用 `await event.reply(...)` 即时回复时
 - `ctx.messages.send` 等主动发送。
 
 替换通过 `ctx.assets.upload()` 完成，发生在 Runner 内、编码之前。因此
 结果编码路径必须是 async：Loader 在编码 outbound chain 前调用
-`prepare_outbound(chain)`。
+`prepare_outbound_chain(chain, assets)`。在活动事件上提交结果或即时回复时，自动上传的文件随事件清理。显式传入的 `AssetRef` 保留自身的生命周期。
 
 入站媒体相反：Host 把平台媒体登记为资产，组件携带 `AssetRef` 到达
 Runner；插件需要本地文件时显式调用 `ctx.assets.download(ref)`。

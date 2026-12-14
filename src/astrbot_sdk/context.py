@@ -13,7 +13,7 @@ from .capabilities import CapabilitySet
 from .conversations import ConversationService
 from .decision import DecisionService
 from .errors import CapabilityDenied, HostUnavailable, RemoteError, map_remote_error
-from .events import UMO
+from .events import UMO, MessageEvent
 from .llm import LLMService
 from .plugin_service import PluginServiceRegistry
 from .plugins import PluginRegistryService
@@ -24,7 +24,9 @@ from .tools import ToolService
 from .web import WebService
 
 _AMBIENT_UMO: ContextVar[Any] = ContextVar("ambient_umo", default=None)
-_AMBIENT_EVENT: ContextVar[Any] = ContextVar("ambient_event", default=None)
+_AMBIENT_EVENT: ContextVar[tuple[PluginContext, MessageEvent] | None] = ContextVar(
+    "ambient_event", default=None
+)
 
 HostCapabilityInvoker = Callable[
     [str, str, Mapping[str, Any]],
@@ -171,17 +173,18 @@ class PluginContext[ConfigT]:
         """Return the UMO bound to the current invocation, if any."""
         return _AMBIENT_UMO.get()
 
-    def _bind_ambient_event(self, event: Any) -> Token:
-        """Bind the triggering event to the current invocation."""
-        return _AMBIENT_EVENT.set(event)
+    def _bind_ambient_event(self, event: MessageEvent | None) -> Token:
+        """Bind the live context without putting a client on the event snapshot."""
+        return _AMBIENT_EVENT.set((self, event) if event is not None else None)
 
     def _reset_ambient_event(self, token: Token) -> None:
         """Reset the ambient event binding."""
         _AMBIENT_EVENT.reset(token)
 
-    def _ambient_event(self) -> Any:
+    def _ambient_event(self) -> MessageEvent | None:
         """Return the event bound to the current invocation, if any."""
-        return _AMBIENT_EVENT.get()
+        binding = _AMBIENT_EVENT.get()
+        return binding[1] if binding is not None and binding[0] is self else None
 
     def _invoke_capability_stream(
         self,

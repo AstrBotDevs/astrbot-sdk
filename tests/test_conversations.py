@@ -86,7 +86,7 @@ def write_plugin(
                 "runtime": {
                     "api": "sdk",
                     "entrypoint": "main:TestPlugin",
-                    "sdk_version": ">=0.1,<0.2",
+                    "sdk_version": ">=0.2,<0.3",
                 },
                 "capabilities": {
                     "required": [
@@ -227,7 +227,7 @@ class TestPlugin(Star):
         )
         assert await self.context.conversations.get_curr_conversation_id(umo) == cid
         current = await self.context.conversations.get_conversation(umo, cid)
-        yield event.reply(f"{current.title}:{len(json.loads(current.history))}")
+        yield event.plain_result(f"{current.title}:{len(json.loads(current.history))}")
 """,
         required_capabilities=("conversation.read", "conversation.write"),
     )

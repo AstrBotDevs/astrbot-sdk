@@ -35,11 +35,17 @@ class AtAll(MessageSegment):
 
 @dataclass(frozen=True, slots=True)
 class Reply(MessageSegment):
+    """A message reference with the quoted segments supplied by the platform."""
+
     id: str
     sender_id: str | None = None
     sender_name: str | None = None
     text: str | None = None
+    chain: tuple[MessageSegment, ...] = ()
     type: ClassVar[str] = "Reply"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "chain", tuple(self.chain))
 
 
 MediaSource = AssetRef | Path | bytes | str

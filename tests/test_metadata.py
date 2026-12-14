@@ -25,7 +25,7 @@ def sdk_metadata() -> dict:
         "runtime": {
             "api": "sdk",
             "entrypoint": "main:TestPlugin",
-            "sdk_version": ">=0.1,<0.2",
+            "sdk_version": ">=0.2,<0.3",
         },
         "capabilities": {
             "required": [{"id": "message.receive"}],

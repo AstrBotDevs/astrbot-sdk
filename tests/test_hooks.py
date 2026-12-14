@@ -57,6 +57,9 @@ def test_dto_replaces_list_items_as_whole_field_set() -> None:
 
 def test_undeclared_field_fails_fast() -> None:
     dto = build_stage_dto("llm_request", {"prompt": "x"})
+    assert dto.provider_id is None
+    with pytest.raises(HookWriteError):
+        dto.provider_id = "different-provider"
     with pytest.raises(HookWriteError):
         dto.temperature = 0.5
 

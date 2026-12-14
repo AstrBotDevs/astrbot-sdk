@@ -230,12 +230,15 @@ class AssetService:
 async def prepare_outbound_chain(
     chain: MessageChain,
     assets: AssetService,
+    *,
+    lifetime: Literal["persistent", "event"] = "persistent",
 ) -> MessageChain:
     """Replace local media sources with uploaded asset references.
 
     Args:
         chain: Outbound chain possibly containing Path or bytes sources.
         assets: Asset service used for uploading.
+        lifetime: Scope of automatically uploaded media, including nested nodes.
 
     Returns:
         Chain in which every media source is an AssetRef or public URL.
@@ -255,6 +258,7 @@ async def prepare_outbound_chain(
                 segment.source,
                 filename=upload_filename,
                 media_type=segment.media_type,
+                lifetime=lifetime,
             )
             extra = {"filename": explicit} if explicit is not None else {}
             segments.append(
@@ -268,6 +272,7 @@ async def prepare_outbound_chain(
             prepared = await prepare_outbound_chain(
                 MessageChain(*segment.content),
                 assets,
+                lifetime=lifetime,
             )
             segments.append(
                 Node(
@@ -282,6 +287,7 @@ async def prepare_outbound_chain(
                 prepared = await prepare_outbound_chain(
                     MessageChain(*node.content),
                     assets,
+                    lifetime=lifetime,
                 )
                 prepared_nodes.append(
                     Node(
