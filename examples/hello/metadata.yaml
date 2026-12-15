@@ -5,11 +5,10 @@ display_name: Hello SDK
 desc: Minimal AstrBot SDK plugin
 author: AstrBot
 version: 1.0.0
-astrbot_version: ">=5.0,<6"
 
 runtime:
   api: sdk
   entrypoint: main:HelloPlugin
-  sdk_version: ">=0.2,<0.3"
+  sdk_version: ">=0.0.1a1,<0.1"
 
 capabilities: {}

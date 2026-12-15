@@ -66,7 +66,7 @@ def write_plugin(plugin_root: Path, source: str) -> None:
                 "runtime": {
                     "api": "sdk",
                     "entrypoint": "main:TestPlugin",
-                    "sdk_version": ">=0.2,<0.3",
+                    "sdk_version": ">=0.0.1a1,<0.1",
                 },
             }
         ),

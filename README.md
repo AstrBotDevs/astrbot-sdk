@@ -3,6 +3,11 @@
 This package contains the public API and transport-independent runtime used by
 AstrBot SDK plugins.
 
+This alpha requires Python 3.12+ and an AstrBot Host that supports SDK API
+`0.2`. The [Hello plugin](https://github.com/AstrBotDevs/astrbot-sdk/tree/main/examples/hello)
+uses `runtime.sdk_version: ">=0.0.1a1,<0.1"` to specify its compatible package
+versions. The Runner negotiates the API level separately with the Host.
+
 The current minimum implementation includes:
 
 - `metadata.yaml` v2 parsing;

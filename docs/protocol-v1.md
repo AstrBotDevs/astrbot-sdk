@@ -84,7 +84,7 @@ Runner 选择共同支持的协议版本，检查 Core 是否支持自己所需�
   "id": "init-1",
   "result": {
     "protocol_version": 1,
-    "sdk_version": "0.2.0",
+    "sdk_version": "0.0.1a1",
     "sdk_api_version": "0.2",
     "plugin": {
       "id": "astrbot/astrbot_plugin_example",
@@ -120,7 +120,7 @@ Core 用 `sdk_api_versions` 声明它能完整支持的接口范围（PEP 440）
 再升级依赖新接口的 Runner，最后更新插件的最低 SDK 要求。
 仅修复 SDK 内部问题或新增纯本地辅助方法时可保持 API 级别不变。
 
-SDK 0.1.1 将插件的运行时字段对齐为 `PluginInfo.runtime_kind`。为支持两端独立升级，
+SDK 通过 `PluginInfo.runtime_kind` 暴露插件运行时类型。为支持两端独立升级，
 v1 的 `plugin.inspect` 和插件加载、卸载钩子仍传输 `runtime_mode`。
 SDK 解码时将 `isolated` 映射到 `PluginRuntimeKind.SDK`，将 `in_process`
 映射到 `PluginRuntimeKind.IN_PROCESS`。插件代码只需读取 `runtime_kind`。

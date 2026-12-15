@@ -38,7 +38,7 @@ from astrbot_sdk.context import PluginRuntimeKind
 is_sdk = ctx.plugin.runtime_kind is PluginRuntimeKind.SDK
 ```
 
-从 0.1.0 升级时，请将 `info.runtime_mode` 改为 `info.runtime_kind`，将 `RuntimeMode.ISOLATED` 改为 `PluginRuntimeKind.SDK`，将 `RuntimeMode.IN_PROCESS` 改为 `PluginRuntimeKind.IN_PROCESS`。使用 SDK 0.2 的插件应在 `runtime.sdk_version` 中声明 `">=0.2,<0.3"`。
+从早期开发版迁移时，请将 `info.runtime_mode` 改为 `info.runtime_kind`，将 `RuntimeMode.ISOLATED` 改为 `PluginRuntimeKind.SDK`，将 `RuntimeMode.IN_PROCESS` 改为 `PluginRuntimeKind.IN_PROCESS`。请根据[插件元数据](./metadata-v2.md#runtime)中的说明更新 `runtime.sdk_version`。
 
 Core 通过处理器的注册信息确定所属插件，包括交互卡片的归属。服务注册表统一检查服务归属、重复注册和异步方法。插件卸载后，之前获取的服务句柄失效。重新加载后需要重新获取句柄。
 

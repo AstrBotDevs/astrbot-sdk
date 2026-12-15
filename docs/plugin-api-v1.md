@@ -514,7 +514,7 @@ handler 会看到更新。处理期间发起的 Host 调用读取的是 Host 已
 
 两种回复都可传 `quote=True` 请求引用原消息。Core 在有消息 ID 且消息链中没有显式 `Reply` 时添加引用，显示效果取决于平台。
 
-从 SDK 0.1 升级时，将 `yield event.reply(content)` 改成 `yield event.chain_result(content)`。使用 `return` 的处理器做同样替换。仅在需要立即发送时使用 `await event.reply(content)`。
+从早期开发版迁移时，将 `yield event.reply(content)` 改成 `yield event.chain_result(content)`。使用 `return` 的处理器做同样替换。仅在需要立即发送时使用 `await event.reply(content)`。
 
 ## MessageChain 与消息段
 

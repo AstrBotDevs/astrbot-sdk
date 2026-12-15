@@ -15,7 +15,6 @@ desc: 回复问候并可选使用 LLM
 author: Soulter
 version: 1.0.0
 repo: https://github.com/Soulter/astrbot_plugin_greeting
-astrbot_version: ">=5.0,<6"
 support_platforms:
   - aiocqhttp
   - telegram
@@ -23,7 +22,7 @@ support_platforms:
 runtime:
   api: sdk
   entrypoint: main:GreetingPlugin
-  sdk_version: ">=0.2,<0.3"
+  sdk_version: ">=0.0.1a1,<0.1"
 
 capabilities:
   required:
@@ -76,7 +75,8 @@ v2 保留当前字段及语义：
 例如 `main:GreetingPlugin` 表示导入 `main` 模块中的 `GreetingPlugin`。
 
 插件作者在 `runtime.sdk_version` 中填写实际测试过的 SDK 包版本范围。
-使用 `await event.reply(...)` 或新的结果构造方法时可以填写 `">=0.2,<0.3"`。Runner 导入插件前
+例如，首个 Alpha 的包版本为 `0.0.1a1`，使用的 SDK API 级别为 `0.2`。
+要接受该版本及后续的 0.0.x 版本，可以填写 `">=0.0.1a1,<0.1"`。Runner 导入插件前
 会检查已安装的包版本。该字段不会安装或升级依赖。只有依赖特定 AstrBot
 版本时才需要另外写 `astrbot_version`。Core 支持的 SDK API 级别由
 [握手协议](./protocol-v1.md) 检查，插件无需维护功能列表。
