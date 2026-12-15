@@ -8,7 +8,6 @@ import pytest
 import yaml
 
 from astrbot_sdk import __version__
-from astrbot_sdk._version import SDK_API_VERSION
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
 from astrbot_sdk.errors import InvalidRequest, RemotePluginError, UnsupportedSDKVersion
 from astrbot_sdk.events import (
@@ -117,33 +116,32 @@ async def test_incompatible_host_rejected_before_plugin_import(tmp_path: Path) -
     marker = tmp_path / "imported"
     write_plugin(root, f"from pathlib import Path\nPath({str(marker)!r}).touch()")
     client = StdioPluginClient(root)
-    client.sdk_api_versions = ">=0.1,<0.2"
-    with pytest.raises(RemotePluginError, match="Runner requires SDK API") as exc:
+    client.sdk_versions = f"!={__version__}"
+    with pytest.raises(RemotePluginError, match="Runner uses astrbot-sdk") as exc:
         await client.start()
     assert exc.value.code == "UNSUPPORTED_SDK_VERSION"
     assert not marker.exists()
 
 
-def test_host_checks_api_including_unversioned_v1_peers() -> None:
+def test_host_requires_a_compatible_runner_package() -> None:
     client = StdioPluginClient(None)
+    client.sdk_versions = ">=0.0.1a1,<0.1"
     response = {
         "protocol_version": 1,
         "plugin": {"id": "a/b", "name": "b", "version": "2", "schema_version": 2},
         "handlers": [],
         "capabilities": [],
     }
-    client.sdk_api_versions = ">=0.1,<0.2"
-    legacy = client._parse_handshake(response)
-    assert legacy.sdk_version is None and legacy.sdk_api_version == "0.1"
-    with pytest.raises(InvalidRequest):
-        client._parse_handshake(dict(response, sdk_version="0.1.1"))
-    with pytest.raises(UnsupportedSDKVersion):
-        client._parse_handshake(
-            dict(response, sdk_version="0.1.1", sdk_api_version="2.0")
-        )
-    client.sdk_api_versions = ">=0.2"
-    with pytest.raises(UnsupportedSDKVersion):
+    with pytest.raises(InvalidRequest, match="sdk_version"):
         client._parse_handshake(response)
+    with pytest.raises(InvalidRequest, match="sdk_version"):
+        client._parse_handshake(dict(response, sdk_version="invalid"))
+    with pytest.raises(UnsupportedSDKVersion):
+        client._parse_handshake(dict(response, sdk_version="0.1"))
+    current = client._parse_handshake(dict(response, sdk_version="0.0.1a1"))
+    updated = client._parse_handshake(dict(response, sdk_version="0.0.1a2"))
+    assert updated.sdk_version == "0.0.1a2"
+    assert current == updated  # Reconnects compare plugin declarations.
 
 
 @pytest.mark.asyncio
@@ -176,7 +174,7 @@ class TestPlugin(Star):
         handshake = await client.start(config={"marker": str(marker)})
         assert handshake.name == "plugin_stdio_yield"
         assert handshake.sdk_version == __version__
-        assert handshake.sdk_api_version == SDK_API_VERSION
+        assert handshake.protocol_version == 1
         assert {(handler.id, handler.kind.value) for handler in handshake.handlers} == {
             ("hello", "command")
         }

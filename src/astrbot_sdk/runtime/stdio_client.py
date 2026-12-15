@@ -12,9 +12,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from packaging.version import Version
-
-from .._version import SDK_API_VERSION
+from .._version import __version__
 from ..capabilities import (
     DEFAULT_CAPABILITY_IDS,
     CapabilityGrant,
@@ -48,7 +46,7 @@ from ..protocol import (
 from ..registration import HandlerKind
 from ..results import EventResult, Propagation
 from ..tools import ToolCallContext
-from .compatibility import V1_BASELINE_API, check_sdk_api
+from .compatibility import check_sdk_version
 from .env import runner_env
 from .metadata import load_metadata
 from .peer import Peer
@@ -86,12 +84,11 @@ class PluginHandshake:
     schema_version: int
     handlers: tuple[HandlerDescriptor, ...]
     capabilities: tuple[str, ...]
+    # A compatible Runner upgrade need not change the registered declarations.
+    sdk_version: str = field(compare=False)
     web_routes: tuple[dict[str, Any], ...] = ()
     services: tuple[tuple[str, list[str]], ...] = ()
     components: tuple[list[dict[str, str]], ...] = ()
-    # A compatible Runner upgrade need not change the registered declarations.
-    sdk_version: str | None = field(default=None, compare=False)
-    sdk_api_version: str = field(default=V1_BASELINE_API, compare=False)
 
 
 class StdioPluginClient:
@@ -136,7 +133,7 @@ class StdioPluginClient:
         self.capability_handler = capability_handler
         self.handshake: PluginHandshake | None = None
         self.astrbot_version: str | None = None
-        self.sdk_api_versions = f"=={SDK_API_VERSION}"
+        self.sdk_versions = f"=={__version__}"
         self.invocation_id_provider: Callable[[], str | None] | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._reader_task: asyncio.Task[None] | None = None
@@ -199,7 +196,7 @@ class StdioPluginClient:
                     "initialize",
                     {
                         "protocol_versions": [PROTOCOL_VERSION],
-                        "sdk_api_versions": self.sdk_api_versions,
+                        "sdk_versions": self.sdk_versions,
                         "astrbot_version": self.astrbot_version,
                         "config": encode_value(config),
                         "capabilities": [
@@ -790,18 +787,7 @@ class StdioPluginClient:
 
         if protocol_version != PROTOCOL_VERSION:
             raise InvalidRequest("Runner selected an unsupported protocol version")
-        sdk_version = None
-        api: object = V1_BASELINE_API
-        if "sdk_version" in result or "sdk_api_version" in result:
-            api = result.get("sdk_api_version")
-            raw_version = result.get("sdk_version")
-            if not isinstance(raw_version, str) or len(raw_version) > 128:
-                raise InvalidRequest("initialize requires sdk_version")
-            try:
-                sdk_version = str(Version(raw_version))
-            except ValueError as exc:
-                raise InvalidRequest("invalid sdk_version") from exc
-        sdk_api_version = check_sdk_api(api, self.sdk_api_versions)
+        sdk_version = check_sdk_version(result.get("sdk_version"), self.sdk_versions)
 
         plugin_id = plugin.get("id")
         name = plugin.get("name")
@@ -860,7 +846,6 @@ class StdioPluginClient:
         return PluginHandshake(
             protocol_version=protocol_version,
             sdk_version=sdk_version,
-            sdk_api_version=sdk_api_version,
             plugin_id=plugin_id,
             name=name,
             version=version,

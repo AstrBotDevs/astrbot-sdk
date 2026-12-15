@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from .._version import SDK_API_VERSION, __version__
+from .._version import __version__
 from ..capabilities import CapabilityGrant, CapabilitySet
 from ..errors import (
     AstrBotSDKError,
@@ -43,7 +43,7 @@ from ..registration import (
 )
 from ..results import Propagation
 from ..tools import tool_params_schema
-from .compatibility import V1_BASELINE_API, check_sdk_api
+from .compatibility import check_sdk_version
 from .loader import LoadedPlugin, load_plugin
 from .peer import Peer
 from .transport import FrameTransport, StdioTransport
@@ -400,10 +400,7 @@ class StdioPluginServer:
             ):
                 raise InvalidRequest("no supported protocol version")
 
-            check_sdk_api(
-                SDK_API_VERSION,
-                frame.params.get("sdk_api_versions", f"=={V1_BASELINE_API}"),
-            )
+            check_sdk_version(__version__, frame.params.get("sdk_versions"))
             raw_grants = frame.params.get("capabilities", [])
             if not isinstance(raw_grants, list):
                 raise InvalidRequest("capabilities must be a list")
@@ -490,7 +487,6 @@ class StdioPluginServer:
             return {
                 "protocol_version": PROTOCOL_VERSION,
                 "sdk_version": __version__,
-                "sdk_api_version": SDK_API_VERSION,
                 "plugin": {
                     "id": loaded.metadata.plugin_id,
                     "name": loaded.metadata.name,

@@ -127,7 +127,9 @@ runtime:
 
 | 现象 | 排查 |
 |---|---|
-| `initialize plugin metadata is invalid` | SDK 包版本太旧，`cd packages/astrbot-sdk-new && git pull` 后重启 |
+| `UNSUPPORTED_SDK_VERSION` | 检查 Runner 安装的 `astrbot-sdk` 是否在 Core 支持的版本范围内 |
+| `UNSUPPORTED_SDK_PACKAGE` | 检查同一个包版本是否满足插件 `metadata.yaml` 中的 `runtime.sdk_version` |
+| `initialize plugin metadata is invalid` | 检查 Runner 返回的插件 ID、名称、版本和清单格式版本 |
 | 插件加载后未出现在列表 | 看 Core 日志 `Failed to load SDK plugin ...`，把 traceback 贴出来 |
 | 依赖装不上 / 建 venv 失败 | 检查网络与 `UV_INDEX_URL`；检查 `data/plugin_venvs/<插件目录名>` 后重载 |
 | 禁用插件重启后又自动启用 | 早期 bug 已修；如复现请反馈 |

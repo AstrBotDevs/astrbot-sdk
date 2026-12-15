@@ -56,7 +56,7 @@ handler invocation。
 
 ## 初始化
 
-Runner 启动后不立即导入插件。Host 首先发送：
+Runner 导入插件前，Host 先发送 `initialize` 请求。
 
 ```json
 {
@@ -65,7 +65,7 @@ Runner 启动后不立即导入插件。Host 首先发送：
   "method": "initialize",
   "params": {
     "protocol_versions": [1],
-    "sdk_api_versions": ">=0.1,<0.3",
+    "sdk_versions": ">=0.0.1a1,<0.1",
     "config": {},
     "capabilities": [
       {"id": "message.receive", "scope": {}}
@@ -74,9 +74,10 @@ Runner 启动后不立即导入插件。Host 首先发送：
 }
 ```
 
-Runner 选择共同支持的协议版本，检查 Core 是否支持自己所需的 SDK API，
-再读取 `metadata.yaml` 并检查插件要求的 SDK 包版本。通过后才导入入口、
-注入权限并运行启动回调。成功响应示例如下。
+Runner 选择双方支持的 RPC 协议版本，再检查本机安装的 `astrbot-sdk` 版本
+是否满足 Core 声明的 `sdk_versions` 和插件清单中的 `runtime.sdk_version`。
+两项检查都通过后，Runner 才导入插件、注入权限并运行启动回调。
+成功响应中的 `sdk_version` 是 Runner 实际使用的包版本。
 
 ```json
 {
@@ -85,7 +86,6 @@ Runner 选择共同支持的协议版本，检查 Core 是否支持自己所需�
   "result": {
     "protocol_version": 1,
     "sdk_version": "0.0.1a1",
-    "sdk_api_version": "0.2",
     "plugin": {
       "id": "astrbot/astrbot_plugin_example",
       "name": "astrbot_plugin_example",
@@ -98,34 +98,34 @@ Runner 选择共同支持的协议版本，检查 Core 是否支持自己所需�
 }
 ```
 
-### 兼容性与升级顺序
+### 版本兼容性
 
 | 字段 | 管理什么 | 何时变化 |
 | --- | --- | --- |
 | `plugin.schema_version` | 插件清单的格式 | 清单有不兼容的结构变化 |
 | `protocol_version` | 帧、请求与应答的约定 | 通信机制发生不兼容变化 |
 | `sdk_version` | Runner 实际使用的 SDK 包版本 | 每次 SDK 发版 |
-| `sdk_api_version` | Runner 要求的 Host 接口级别，格式为主版本.次版本 | 新 SDK 依赖新的 Core 方法、参数或返回语义 |
 | `plugin.version` | 插件自身的版本 | 插件作者发布新版本 |
 
-Core 用 `sdk_api_versions` 声明它能完整支持的接口范围（PEP 440）。Host
-在首次连接和每次重连时检查 Runner 的响应，验证通过后才发布注册项。
-不支持的接口级别返回 `UNSUPPORTED_SDK_VERSION`，插件要求的包版本不匹配
-返回 `UNSUPPORTED_SDK_PACKAGE`。两个版本字段只给了一个或格式不对时
-返回 `INVALID_REQUEST`。握手成功仍需单独检查插件授权。
+`initialize` 请求必须提供 `protocol_versions` 和非空的 PEP 440 包版本范围
+`sdk_versions`，响应必须提供 `protocol_version` 和 `sdk_version`。
+Host 在首次连接和每次重连时校验响应，通过后才发布注册项。
 
-协议 v1 的旧 Host 未提供范围时，Runner 只假定它支持 API 0.1。
-旧 Runner 同时省略两个版本字段时，Host 按 API 0.1 校验，包版本显示为未知。
-旧 Runner 可能在 Host 校验响应前执行过启动代码。部署时先升级 Core，
-再升级依赖新接口的 Runner，最后更新插件的最低 SDK 要求。
-仅修复 SDK 内部问题或新增纯本地辅助方法时可保持 API 级别不变。
+| 失败原因 | 错误码 |
+| --- | --- |
+| 握手缺少必填版本字段、字段格式无效或双方没有共同的 RPC 协议版本 | `INVALID_REQUEST` |
+| Runner 的 SDK 包版本不在 Core 的 `sdk_versions` 范围内 | `UNSUPPORTED_SDK_VERSION` |
+| Runner 的 SDK 包版本不满足插件的 `runtime.sdk_version` | `UNSUPPORTED_SDK_PACKAGE` |
+
+升级前请确认目标 SDK 包版本同时满足 Core 和插件的要求。使用旧握手格式的
+Host 和 Runner 需要一起更新。握手成功后仍需单独检查插件授权。
 
 SDK 通过 `PluginInfo.runtime_kind` 暴露插件运行时类型。为支持两端独立升级，
 v1 的 `plugin.inspect` 和插件加载、卸载钩子仍传输 `runtime_mode`。
 SDK 解码时将 `isolated` 映射到 `PluginRuntimeKind.SDK`，将 `in_process`
 映射到 `PluginRuntimeKind.IN_PROCESS`。插件代码只需读取 `runtime_kind`。
 
-SDK API 0.2 增加了 `message.send` 能力的 `reply` 操作。输入包含当前事件的 `source_token`、编码后的 `message` 消息链和布尔值 `quote`（默认 `false`），不接受 `umo`。Host 只接受当前连接上仍有效的事件引用，发送完成后返回 `null`。缺少授权或引用失效时直接失败，不回退到主动发送。`send` 操作仍用于指定会话。
+`message.send` 能力的 `reply` 操作用于回复当前消息。输入包含当前事件的 `source_token`、编码后的 `message` 消息链和布尔值 `quote`（默认 `false`），不接受 `umo`。Host 只接受当前连接上仍有效的事件引用，发送完成后返回 `null`。缺少授权或引用失效时直接失败，不回退到主动发送。`send` 操作仍用于指定会话。
 
 ## Runner 调用 Host
 

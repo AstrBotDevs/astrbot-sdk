@@ -1,44 +1,42 @@
 """Version checks shared by both ends of the initialize handshake."""
 
-import re
-
 from packaging.specifiers import SpecifierSet
+from packaging.version import Version
 
 from ..errors import InvalidRequest, UnsupportedSDKVersion
 
-# Protocol v1 peers predating version advertisements implement only this API.
-V1_BASELINE_API = "0.1"
 
-
-def check_sdk_api(api: object, supported: object) -> str:
-    """Validate the Runner's required Host API before loading a plugin.
+def check_sdk_version(version: object, supported: object) -> str:
+    """Check the Runner's installed SDK package against the Host's range.
 
     Args:
-        api: Runner API level in major.minor form.
+        version: Runner's astrbot-sdk package version.
         supported: Nonempty PEP 440 range supported by the Host.
 
     Returns:
-        The validated API level.
+        The normalized package version.
 
     Raises:
         InvalidRequest: Either field is malformed.
-        UnsupportedSDKVersion: The Host cannot serve the Runner API.
+        UnsupportedSDKVersion: The Host does not support this package version.
     """
-    if not isinstance(api, str) or not re.fullmatch(
-        r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})", api
-    ):
-        raise InvalidRequest("sdk_api_version must be a major.minor version")
+    if not isinstance(version, str) or len(version) > 128:
+        raise InvalidRequest("initialize requires sdk_version")
+    try:
+        installed = Version(version)
+    except ValueError as exc:
+        raise InvalidRequest("invalid sdk_version") from exc
     if not isinstance(supported, str):
-        raise InvalidRequest("sdk_api_versions must be a PEP 440 range")
+        raise InvalidRequest("sdk_versions must be a PEP 440 range")
     try:
         versions = SpecifierSet(supported)
     except ValueError as exc:
-        raise InvalidRequest("sdk_api_versions must be a PEP 440 range") from exc
+        raise InvalidRequest("sdk_versions must be a PEP 440 range") from exc
     if not versions:
-        raise InvalidRequest("sdk_api_versions must not be empty")
-    if api not in versions:
+        raise InvalidRequest("sdk_versions must not be empty")
+    if not versions.contains(installed, prereleases=True):
         raise UnsupportedSDKVersion(
-            f"Runner requires SDK API {api}, Host supports {supported}. "
+            f"Runner uses astrbot-sdk {installed}, Host supports {supported}. "
             "Install a compatible astrbot-sdk in the Runner or upgrade AstrBot."
         )
-    return api
+    return str(installed)

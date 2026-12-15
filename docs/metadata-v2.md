@@ -74,12 +74,10 @@ v2 保留当前字段及语义：
 
 例如 `main:GreetingPlugin` 表示导入 `main` 模块中的 `GreetingPlugin`。
 
-插件作者在 `runtime.sdk_version` 中填写实际测试过的 SDK 包版本范围。
-例如，首个 Alpha 的包版本为 `0.0.1a1`，使用的 SDK API 级别为 `0.2`。
-要接受该版本及后续的 0.0.x 版本，可以填写 `">=0.0.1a1,<0.1"`。Runner 导入插件前
-会检查已安装的包版本。该字段不会安装或升级依赖。只有依赖特定 AstrBot
-版本时才需要另外写 `astrbot_version`。Core 支持的 SDK API 级别由
-[握手协议](./protocol-v1.md) 检查，插件无需维护功能列表。
+插件作者在 `runtime.sdk_version` 中填写实际测试过的 SDK 包版本范围，
+例如 `">=0.0.1a1,<0.1"`。Runner 导入插件前会检查已安装的 `astrbot-sdk`
+包版本是否同时满足插件要求和 Core 在[握手时](./protocol-v1.md#初始化)声明的范围。
+该字段不会安装或升级依赖。只有依赖特定 AstrBot 版本时才需要另外写 `astrbot_version`。
 
 `language` 已进入契约以便后续多语言 SDK 横向扩展；当前仅 `python`
 有 Runner 实现，声明其他语言的插件在启动时被 Host 以明确错误拒绝，
