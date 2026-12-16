@@ -52,11 +52,10 @@ class _Channel:
 
     def finish(self) -> None:
         """Wake the local reader, including on abrupt transport loss."""
-        if not self.closed:
-            self._closed.set()
-            while not self._incoming.empty():
-                self._incoming.get_nowait()
-            self._incoming.put_nowait(None)
+        self._closed.set()
+        while not self._incoming.empty():
+            self._incoming.get_nowait()
+        self._incoming.put_nowait(None)
 
     async def close(self) -> None:
         if not self.closed:
@@ -94,6 +93,10 @@ async def _route(
                 channel.finish()
             elif not channel.closed:
                 await channel._incoming.put(line[1:])
+                if channel.closed:
+                    # finish() freed a full queue while put() was waiting.
+                    # Discard the late frame rather than retaining it until exit.
+                    channel.finish()
     finally:
         for channel in channels:
             channel.finish()
@@ -321,6 +324,14 @@ class StdioRunnerGroup:
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
+async def _serve_member(root: Path, channel: _Channel) -> None:
+    """Release the router even if a server exits before its slot receives EOF."""
+    try:
+        await StdioPluginServer(root, transport=channel).serve()
+    finally:
+        channel.finish()
+
+
 async def _serve(roots: list[Path]) -> None:
     """Keep the protocol descriptor private before loading any plugin code."""
     with os.fdopen(os.dup(1), "wb") as writer:
@@ -342,8 +353,7 @@ async def _serve(roots: list[Path]) -> None:
             await link.write(_READY)
             async with asyncio.TaskGroup() as tasks:
                 for root, channel in zip(roots, channels, strict=True):
-                    server = StdioPluginServer(root, transport=channel)
-                    tasks.create_task(server.serve())
+                    tasks.create_task(_serve_member(root, channel))
                 await _route(read, channels, host=False)
         finally:
             if pipe is not None:

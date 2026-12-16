@@ -8,6 +8,7 @@ import pytest
 
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
 from astrbot_sdk.errors import HostUnavailable, RemotePluginError
+from astrbot_sdk.protocol import CancelFrame
 from astrbot_sdk.runtime.group import StdioRunnerGroup
 
 from .test_stdio_transport import write_plugin
@@ -118,3 +119,27 @@ async def test_group_crash_fails_pending_calls_and_cancels_host_work(
     finally:
         await asyncio.gather(*(client.close() for client in clients))
         await group.close()
+
+
+async def test_late_frames_after_shutdown_do_not_block_siblings(tmp_path: Path) -> None:
+    roots = [tmp_path / "a", tmp_path / "b"]
+    for root in roots:
+        write_plugin(root, PLUGIN)
+    group = await StdioRunnerGroup.spawn(
+        roots, python_executable=sys.executable, env={}, logger=LOGGER
+    )
+    first, second = [
+        group.client(root, capability_handler=None, logger=LOGGER, start_timeout=10)
+        for root in roots
+    ]
+    try:
+        await asyncio.gather(first.start(), second.start())
+        # Race in-flight cancellations against shutdown, before the slot EOF.
+        await first._request("shutdown", {})
+        for i in range(16):
+            await first._send(CancelFrame(id=f"late-{i}"))
+        async with asyncio.timeout(2):
+            await second.ping()
+    finally:
+        await group.close()
+        await asyncio.gather(first.close(), second.close())
