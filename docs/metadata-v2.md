@@ -22,7 +22,6 @@ support_platforms:
 runtime:
   api: sdk
   entrypoint: main:GreetingPlugin
-  sdk_version: ">=0.0.1a1,<0.1"
 
 capabilities:
   required:
@@ -69,16 +68,9 @@ v2 保留当前字段及语义：
 | --- | --- | --- |
 | `api` | 是 | 第一阶段固定为 `sdk` |
 | `entrypoint` | 是 | `<module>:<Star 子类>`，模块路径相对插件根目录 |
-| `sdk_version` | 是 | 插件建议使用的 `astrbot-sdk` 版本范围，采用 PEP 440 格式 |
 | `language` | 否 | 插件 Runner 的实现语言：`python`（默认）/ `java` / `go` / `rust` |
 
 例如 `main:GreetingPlugin` 表示导入 `main` 模块中的 `GreetingPlugin`。
-
-在 `runtime.sdk_version` 中填写插件建议使用的 SDK 包版本范围，例如
-`">=0.0.1a1,<0.1"`。该字段不会安装或升级依赖。实际版本超出插件或
-Core 在[握手时](./protocol-v1.md#初始化)声明的建议范围时，系统会记录警告，
-继续尝试加载。缺少该字段或格式无效时，清单校验仍会失败。
-只有依赖特定 AstrBot 版本时才需要另外写 `astrbot_version`。
 
 `language` 已进入契约以便后续多语言 SDK 横向扩展；当前仅 `python`
 有 Runner 实现，声明其他语言的插件在启动时被 Host 以明确错误拒绝，
@@ -110,6 +102,10 @@ Core 将依赖装入插件虚拟环境，Runner 优先加载该环境中的包�
 如果包源无法提供指定版本，依赖安装会失败。
 
 外部 WebSocket Runner 由部署方在运行它的 Python 环境中安装所需的 SDK。
+
+本地和外部 Runner 都会在[握手时](./protocol-v1.md#初始化)上报实际加载的 SDK 包版本。
+超出 Core 支持的范围时，Core 会记录警告并继续尝试加载。
+仅当插件依赖特定版本的 AstrBot 本体时，才需要在清单中填写 `astrbot_version`。
 
 ## `capabilities`
 

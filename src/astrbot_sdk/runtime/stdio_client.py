@@ -134,7 +134,6 @@ class StdioPluginClient:
         self.handshake: PluginHandshake | None = None
         self.astrbot_version: str | None = None
         self.sdk_versions = f"=={__version__}"
-        self._plugin_sdk_versions: str | None = None
         self.invocation_id_provider: Callable[[], str | None] | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._reader_task: asyncio.Task[None] | None = None
@@ -246,7 +245,6 @@ class StdioPluginClient:
         if self.plugin_root is None:
             raise InvalidRequest("local runners require a plugin root")
         metadata = load_metadata(self.plugin_root)
-        self._plugin_sdk_versions = metadata.runtime.sdk_version
         declared_capabilities = metadata.capabilities.all_ids
         requested = granted_capabilities or CapabilitySet()
         return CapabilitySet(
@@ -808,15 +806,6 @@ class StdioPluginClient:
             or not all(isinstance(item, str) for item in raw_capabilities)
         ):
             raise InvalidRequest("initialize plugin metadata is invalid")
-
-        # Local Runner stderr is debug-only, so surface its manifest warning here.
-        if self._plugin_sdk_versions is not None:
-            check_sdk_version(
-                sdk_version,
-                self._plugin_sdk_versions,
-                source=f"{plugin_id} runtime.sdk_version",
-                logger=self.logger,
-            )
 
         web_routes = result.get("web_routes")
         if web_routes is None:

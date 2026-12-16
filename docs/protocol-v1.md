@@ -74,10 +74,9 @@ Runner 导入插件前，Host 先发送 `initialize` 请求。
 }
 ```
 
-Runner 选择双方支持的 RPC 协议版本，再将实际安装的 `astrbot-sdk` 版本
-与 Core 的 `sdk_versions` 和插件清单的 `runtime.sdk_version` 分别比较。
-超出任一建议范围时，系统会记录警告，继续尝试加载插件。
-成功响应中的 `sdk_version` 是 Runner 实际使用的包版本。
+Runner 选择双方支持的 RPC 协议版本，并检查实际加载的 `astrbot-sdk` 版本
+是否在 Core 声明的 `sdk_versions` 范围内。超出范围时，系统会记录警告并继续尝试加载插件。
+Runner 在成功响应的 `sdk_version` 字段中上报实际加载的包版本。
 
 ```json
 {
@@ -113,7 +112,7 @@ Runner 选择双方支持的 RPC 协议版本，再将实际安装的 `astrbot-s
 握手以 `INVALID_REQUEST` 失败。Host 在首次连接和每次重连时校验响应。
 使用旧握手格式的 Host 和 Runner 需要一起更新。
 
-Core 当前建议使用 `>=0.0.1a1,<1.0`。插件可以根据自身需求声明更窄的范围。
+Core 当前建议使用 `>=0.0.1a1,<1.0`。如需指定 SDK 包版本，请在[插件依赖](./metadata-v2.md#选择-sdk-包版本)中声明。
 即使握手成功，也需要单独检查插件授权，并确认插件所用的接口可用。
 
 SDK 通过 `PluginInfo.runtime_kind` 暴露插件运行时类型。为支持两端独立升级，

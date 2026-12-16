@@ -17,10 +17,6 @@ class InvalidPluginDefinition(AstrBotSDKError):
     code = "INVALID_PLUGIN_DEFINITION"
 
 
-class UnsupportedSDKPackage(InvalidPluginDefinition):
-    code = "UNSUPPORTED_SDK_PACKAGE"
-
-
 class InvalidPluginMetadata(AstrBotSDKError):
     code = "INVALID_PLUGIN_METADATA"
 

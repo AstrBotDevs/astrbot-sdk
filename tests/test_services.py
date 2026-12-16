@@ -125,7 +125,6 @@ def write_plugin(
                 "runtime": {
                     "api": "sdk",
                     "entrypoint": "main:TestPlugin",
-                    "sdk_version": ">=0.0.1a1,<0.1",
                 },
                 "capabilities": {
                     "required": [

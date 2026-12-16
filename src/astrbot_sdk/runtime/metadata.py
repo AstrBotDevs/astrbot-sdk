@@ -42,7 +42,6 @@ class RuntimeMetadata:
     entrypoint: str
     module: str
     plugin_class: str
-    sdk_version: str
     language: PluginLanguage = PluginLanguage.PYTHON
 
 
@@ -166,7 +165,7 @@ def _parse_runtime(data: Mapping[str, Any]) -> RuntimeMetadata:
     if runtime.get("api") != "sdk":
         raise InvalidPluginMetadata("metadata v2 requires runtime.api to be 'sdk'")
 
-    unknown = set(runtime) - {"api", "entrypoint", "sdk_version", "language"}
+    unknown = set(runtime) - {"api", "entrypoint", "language"}
     if unknown:
         raise InvalidPluginMetadata(
             f"unknown runtime fields: {', '.join(sorted(map(str, unknown)))}"
@@ -196,16 +195,11 @@ def _parse_runtime(data: Mapping[str, Any]) -> RuntimeMetadata:
     ):
         raise InvalidPluginMetadata("runtime.entrypoint contains an invalid class name")
 
-    sdk_version = _validate_specifier(
-        _required_string(runtime, "sdk_version"),
-        "runtime.sdk_version",
-    )
     return RuntimeMetadata(
         api="sdk",
         entrypoint=entrypoint,
         module=module,
         plugin_class=plugin_class,
-        sdk_version=sdk_version,
         language=language,
     )
 

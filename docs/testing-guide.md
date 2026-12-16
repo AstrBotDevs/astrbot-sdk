@@ -86,12 +86,11 @@ schema_version: 2
 runtime:
   api: sdk
   entrypoint: main:HelloPlugin
-  sdk_version: ">=0.0.1a1,<1.0"
 ```
 
 ## 6. 插件依赖隔离（per-plugin venv）
 
-本地 Runner 默认使用 Core 环境中的 SDK。`runtime.sdk_version` 只声明建议范围。
+本地 Runner 默认使用 Core 环境中的 SDK。
 如需[固定 SDK 包版本](./metadata-v2.md#选择-sdk-包版本)，请在插件的依赖文件中声明，
 并确保包源可提供该版本。
 
@@ -129,7 +128,7 @@ Core 为有依赖的插件在 `data/plugin_venvs/<插件目录名>/<指纹>` 下
 
 | 现象 | 排查 |
 |---|---|
-| SDK 包版本警告 | 系统会继续尝试加载。对照插件详情中的 Runner 实际版本、Core 建议范围和插件的 `runtime.sdk_version` 检查兼容性 |
+| SDK 包版本警告 | 系统会继续尝试加载。在插件详情中对照 Runner 实际版本和 Core 支持的 SDK 版本范围 |
 | 握手版本校验失败 | 检查[必填版本字段](./protocol-v1.md#版本兼容性)及格式，并确认双方支持同一 RPC 协议版本 |
 | `initialize plugin metadata is invalid` | 检查 Runner 返回的插件 ID、名称、版本和清单格式版本 |
 | 插件加载后未出现在列表 | 看 Core 日志 `Failed to load SDK plugin ...`，把 traceback 贴出来 |

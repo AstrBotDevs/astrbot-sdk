@@ -12,15 +12,13 @@ def check_sdk_version(
     version: object,
     supported: object,
     *,
-    source: str = "Host",
     logger: logging.Logger | None = None,
 ) -> str:
     """Validate version syntax and warn when the Runner is outside a declared range.
 
     Args:
         version: Runner's astrbot-sdk package version.
-        supported: Nonempty PEP 440 range declared by the Host or plugin.
-        source: Owner of the declared range, for diagnostics.
+        supported: Nonempty PEP 440 range declared by the Host.
         logger: Destination for compatibility warnings.
 
     Returns:
@@ -45,9 +43,8 @@ def check_sdk_version(
         raise InvalidRequest("sdk_versions must not be empty")
     if not versions.contains(installed, prereleases=True):
         (logger or logging.getLogger(__name__)).warning(
-            "Runner uses astrbot-sdk %s outside the %s range %s. Continuing startup.",
+            "Runner uses astrbot-sdk %s outside the Host range %s. Continuing startup.",
             installed,
-            source,
             versions,
         )
     return str(installed)

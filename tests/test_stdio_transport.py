@@ -43,7 +43,6 @@ def write_plugin(
                 "runtime": {
                     "api": "sdk",
                     "entrypoint": "main:TestPlugin",
-                    "sdk_version": ">=0.0.1a1,<0.1",
                 },
                 "capabilities": {
                     "required": [
@@ -111,22 +110,17 @@ class TestPlugin(Star):
 
 
 @pytest.mark.asyncio
-async def test_sdk_range_mismatches_warn_and_allow_startup(
+async def test_host_sdk_range_mismatch_warns_and_allows_startup(
     tmp_path: Path, caplog
 ) -> None:
     root = tmp_path / "incompatible"
     write_plugin(root, "from astrbot_sdk import Star\nclass TestPlugin(Star): pass")
-    manifest = root / "metadata.yaml"
-    metadata = yaml.safe_load(manifest.read_text(encoding="utf-8"))
-    metadata["runtime"]["sdk_version"] = f"!={__version__}"
-    manifest.write_text(yaml.safe_dump(metadata), encoding="utf-8")
     client = StdioPluginClient(root)
     client.sdk_versions = f"!={__version__}"
     try:
         handshake = await client.start()
         assert handshake.sdk_version == __version__
         assert "Host range" in caplog.text
-        assert "runtime.sdk_version" in caplog.text
         await client.ping()
     finally:
         await client.close()
