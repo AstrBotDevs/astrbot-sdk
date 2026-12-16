@@ -52,9 +52,13 @@ async def test_storage_routes_through_host_capability() -> None:
 
     async def invoker(capability: str, operation: str, payload: dict[str, Any]):
         calls.append((capability, operation, payload))
-        if operation == "get":
-            return {"value": 41}
-        return {}
+        return {
+            "get": {"value": 41},
+            "has": {"exists": True},
+            "keys": {"keys": ["answer", "empty"]},
+            "items": {"items": [["answer", 41], ["empty", None]]},
+            "count": {"count": 2},
+        }.get(operation, {})
 
     ctx = make_context(
         grants=CapabilitySet.from_ids("storage.kv"),
@@ -62,11 +66,21 @@ async def test_storage_routes_through_host_capability() -> None:
     )
     await ctx.storage.set("answer", 41)
     assert await ctx.storage.get("answer") == 41
+    assert await ctx.storage.has("empty") is True
+    assert await ctx.storage.keys() == ["answer", "empty"]
+    assert await ctx.storage.items() == [("answer", 41), ("empty", None)]
+    assert await ctx.storage.count() == 2
     await ctx.storage.delete("answer")
+    await ctx.storage.clear()
     assert calls == [
         ("storage.kv", "set", {"key": "answer", "value": 41}),
         ("storage.kv", "get", {"key": "answer", "default": None}),
+        ("storage.kv", "has", {"key": "empty"}),
+        ("storage.kv", "keys", {}),
+        ("storage.kv", "items", {}),
+        ("storage.kv", "count", {}),
         ("storage.kv", "delete", {"key": "answer"}),
+        ("storage.kv", "clear", {}),
     ]
 
 
@@ -75,6 +89,8 @@ async def test_storage_is_denied_without_default_grant() -> None:
     ctx = make_context(grants=CapabilitySet())
     with pytest.raises(CapabilityDenied):
         await ctx.storage.get("key")
+    with pytest.raises(CapabilityDenied):
+        await ctx.storage.clear()
 
 
 @pytest.mark.asyncio

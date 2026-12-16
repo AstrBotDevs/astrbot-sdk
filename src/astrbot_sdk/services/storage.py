@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from ..protocol_registry import JSONValue
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -13,8 +15,8 @@ _STORAGE_CAPABILITY = "storage.kv"
 class PluginStorage:
     """Access plugin-scoped persistent storage provided by the Host.
 
-    The KV store is namespaced per plugin on the Host side. ``data_dir`` is a
-    Runner-local directory for larger files; the Host cannot read it.
+    The Host scopes keys to the plugin across all sessions. Files under
+    ``data_dir`` are separate from KV entries.
     """
 
     def __init__(self, ctx: PluginContext, data_dir: Path) -> None:
@@ -44,7 +46,7 @@ class PluginStorage:
         )
         return result.get("value", default)
 
-    async def set(self, key: str, value: Any) -> None:
+    async def set(self, key: str, value: JSONValue) -> None:
         """Write one JSON value into the plugin KV store.
 
         Args:
@@ -68,3 +70,36 @@ class PluginStorage:
             "delete",
             {"key": key},
         )
+
+    async def has(self, key: str) -> bool:
+        """Check whether a key exists without reading its value.
+
+        Args:
+            key: Storage key.
+
+        Returns:
+            True even if the stored value is None.
+        """
+        result = await self._ctx._invoke_capability(
+            _STORAGE_CAPABILITY, "has", {"key": key}
+        )
+        return result["exists"]
+
+    async def clear(self) -> None:
+        """Delete this plugin's KV entries across all sessions."""
+        await self._ctx._invoke_capability(_STORAGE_CAPABILITY, "clear", {})
+
+    async def keys(self) -> list[str]:
+        """Return this plugin's keys in ascending order."""
+        result = await self._ctx._invoke_capability(_STORAGE_CAPABILITY, "keys", {})
+        return result["keys"]
+
+    async def items(self) -> list[tuple[str, JSONValue]]:
+        """Return a snapshot of this plugin's key-value pairs ordered by key."""
+        result = await self._ctx._invoke_capability(_STORAGE_CAPABILITY, "items", {})
+        return [(key, value) for key, value in result["items"]]
+
+    async def count(self) -> int:
+        """Return the number of keys belonging to this plugin."""
+        result = await self._ctx._invoke_capability(_STORAGE_CAPABILITY, "count", {})
+        return result["count"]

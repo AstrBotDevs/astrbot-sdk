@@ -109,11 +109,28 @@ Host 以普通字典把配置传给 Runner。`self.config` 和 `self.context.con
 `lifecycle.config_changed`。未提供 schema 或配置值的插件会收到 `None`。
 
 在管理页修改并保存插件配置。直接修改 `self.config` 字典只会影响当前 Runner 的内存，SDK 没有保存配置的方法。
-插件自行维护的业务状态可以通过 `await self.context.storage.set(key, value)` 持久化，需要 `storage.kv`。
 
 外部 Runner 使用相同的值文件，文件名使用 Host 的插件登记名。登记信息中可用
 `config_schema_path` 指定 Host 上的 `_conf_schema.json`，相对路径从
 `data/config/` 解析。
+
+## 插件 KV 存储
+
+使用默认授予的 `storage.kv` 在 Host 持久化插件的业务状态。键为字符串，值为 JSON 数据。
+同一插件的所有会话共享存储空间。
+
+```python
+storage = self.context.storage
+await storage.set("last_seen", None)
+assert await storage.has("last_seen")  # 已经写入 None 的键仍存在
+last_seen = await storage.get("last_seen", "unknown")  # 只有键不存在时才返回默认值
+keys = await storage.keys()  # 按键名升序排列
+entries = await storage.items()  # 同样按键名升序排列的 (key, value) 元组列表
+total = await storage.count()
+await storage.delete("last_seen")
+```
+
+`await storage.clear()` 会清空当前插件所有会话的 KV 数据，保留插件配置和 `data_dir` 下的文件。
 
 ## 注册模型
 
