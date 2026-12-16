@@ -6,7 +6,7 @@
 ## 1. 架构一句话
 
 Core 通过 **SDK Bridge** 把插件放到独立的 **Runner 子进程**里运行，插件与 Core
-之间通过 JSON-RPC（stdio 或 WebSocket）通信。本地插件默认独占进程。
+之间通过 JSON-RPC（stdio 或 WebSocket）通信。Core 会自动将符合条件的本地插件分到同一进程。
 现有 `astrbot.api` 插件继续由 AstrBot 在进程内加载。
 
 ```
@@ -88,10 +88,11 @@ runtime:
   entrypoint: main:HelloPlugin
 ```
 
-## 6. 插件依赖隔离（per-plugin venv）
+## 6. 本地 Runner 的依赖环境
 
-Core 默认为每个本地 SDK 插件在 `data/plugin_venvs/<插件目录名>/<指纹>` 下准备独立虚拟环境。
-即使是没有依赖文件的 Hello 示例，也会在自己的环境中安装与 Core 同版本的 SDK。
+Core 在启动或全量重载时为本地 SDK 插件[自动分组](./plugin-runtime-model.md#本地-runner-分组)。
+同组插件共用 `data/sdk_runner_venvs/<指纹>` 下的虚拟环境。独立运行的插件使用
+`data/plugin_venvs/<插件目录名>/<指纹>`。未指定 SDK 版本时，Core 默认安装与自身使用的版本一致的 SDK。
 如需[指定 SDK 包版本](./metadata-v2.md#选择-sdk-包版本)，请在插件的依赖文件中声明。
 
 插件环境不继承 Core 的 `site-packages`。如果旧版插件曾直接导入 Core 环境中的第三方包，
@@ -99,8 +100,8 @@ Core 默认为每个本地 SDK 插件在 `data/plugin_venvs/<插件目录名>/<�
 首次安装时需要从可用包源获取缓存中缺少的依赖。需要镜像源时，设置 `UV_INDEX_URL` 或
 `PIP_INDEX_URL` 环境变量后重启 Core。依赖指纹不变时会复用已有环境。
 
-试验[本地 Runner 分组](./plugin-runtime-model.md#本地-runner-分组)时，检查组成员的进程号及 `sys.prefix`。
-共享环境位于 `data/sdk_runner_venvs/`，各插件应能独立响应、停用和重载。
+测试时比较各插件的进程号和 `sys.prefix`。同组成员应使用同一进程和环境。
+单独重载其中一个插件后，它应在独立进程中运行，其他成员的进程号保持不变。
 
 ## 7. 外部 Runner（可选：插件跑在另一台机器）
 
@@ -136,7 +137,7 @@ Core 默认为每个本地 SDK 插件在 `data/plugin_venvs/<插件目录名>/<�
 | 握手版本校验失败 | 检查[必填版本字段](./protocol-v1.md#版本兼容性)及格式，并确认双方支持同一 RPC 协议版本 |
 | `initialize plugin metadata is invalid` | 检查 Runner 返回的插件 ID、名称、版本和清单格式版本 |
 | 插件加载后未出现在列表 | 看 Core 日志 `Failed to load SDK plugin ...`，把 traceback 贴出来 |
-| 依赖装不上 / 建 venv 失败 | 检查网络与 `UV_INDEX_URL`；检查 `data/plugin_venvs/<插件目录名>` 后重载 |
+| 依赖装不上 / 建 venv 失败 | 检查网络与 `UV_INDEX_URL`，按第 6 节检查对应的虚拟环境后重载 |
 | 禁用插件重启后又自动启用 | 早期 bug 已修；如复现请反馈 |
 
 日志关键词：`sdk_bridge`、`Plugin Runner`。
@@ -156,6 +157,6 @@ Core 默认为每个本地 SDK 插件在 `data/plugin_venvs/<插件目录名>/<�
 - [ ] 插件禁用 → 重启 → 仍是禁用
 - [ ] 插件卡片显示 icon / 描述 / tool 列表 / 配置页
 - [ ] 有 views 的插件（如 meme_manager）：页面能打开、资源加载正常
-- [ ] 未声明依赖的 Hello 插件拥有自己的虚拟环境，Runner 上报的 SDK 版本与 Core 一致
+- [ ] 未声明依赖的 Hello 插件所在的 Runner 上报的 SDK 版本与 Core 一致
 - [ ] 仅在 Core 环境中安装的第三方包无法直接导入，插件声明依赖并重载后可用
-- [ ] 隔离插件崩溃（如手动制造异常）：Core 与其他插件不受影响
+- [ ] 组进程崩溃后，Core 与其他组仍可响应，同组插件自动重启

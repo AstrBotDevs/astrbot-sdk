@@ -1,6 +1,6 @@
 # AstrBot Plugin SDK 运行模型
 
-AstrBot 的 SDK Bridge 使用独立 Runner 执行声明了 `schema_version: 2` 和
+AstrBot 的 SDK Bridge 使用 Core 进程外的 Runner 执行声明了 `schema_version: 2` 和
 `runtime.api: sdk` 的插件。插件继承 `astrbot_sdk.Star`，仅依赖 SDK
 公开接口。使用 `astrbot.api` 的插件由 AstrBot 自带的进程内加载器运行。
 
@@ -24,7 +24,7 @@ SDK 用类型化接口发送 capability 请求。Host 将授权绑定到插件�
 | 环节 | 进程内插件 | SDK 插件 |
 | --- | --- | --- |
 | Core 和 SDK 的 `runtime_kind` | `PluginRuntimeKind.IN_PROCESS`（`"in_process"`） | `PluginRuntimeKind.SDK`（`"sdk"`） |
-| Python 环境 | 与 Core 共用 | 本地插件默认使用[独立虚拟环境](./metadata-v2.md#选择-sdk-包版本)，外部 Runner 由部署方管理 |
+| Python 环境 | 与 Core 共用 | 本地插件由 Core [自动分组](#本地-runner-分组)，每个 Runner 使用独立虚拟环境，外部 Runner 由部署方管理 |
 | 注册指令 | Core 读取 Python 方法签名 | Runner 在握手中声明路径、参数、默认值和过滤条件 |
 | 匹配消息 | Core 检查过滤条件并转换指令参数 | 同一套 Core 过滤器和参数转换逻辑，匹配后才发 RPC |
 | 执行处理器 | Core 调用插件方法 | Bridge 发送事件快照，Runner 执行方法并返回结果 |
@@ -45,20 +45,10 @@ Core 通过处理器的注册信息确定所属插件，包括交互卡片的归
 
 ## 本地 Runner 分组
 
-默认情况下，每个本地插件独占进程和虚拟环境。管理员可以在支持分组的 Core 上编辑
-`data/config/sdk_bridge_grants.json`，把互相信任的插件标为同一个 `trust_group`。
-保留已有配置，用完整的插件 ID 和实际安装目录名匹配。以下两项允许 Core 尝试合组。
-
-```json
-{
-  "acme/weather": {"installation": "astrbot_plugin_weather", "trust_group": "acme"},
-  "acme/clock": {"installation": "astrbot_plugin_clock", "trust_group": "acme"}
-}
-```
-
-重启 Core 或全量重载插件后生效。删除对应的 `trust_group` 并再次全量重载即可恢复独立运行。
-插件无法通过自己的清单加入信任组。仅本地 stdio 插件参与，声明特殊权限（例如 `plugin.reload`）
-的插件独立运行。组名只决定哪些插件可以共享进程，不授予任何能力。
+Core 在启动或全量重载时自动为本地 stdio 插件分组，无需额外配置。
+只有声明的权限全部属于基本权限的 Python SDK 插件才参与分组。
+声明特殊权限（如 `plugin.reload`）或未知权限的插件独立运行，即使该权限是可选的。
+分组不会改变任何插件的授权。
 
 - Core 只合并前置插件依赖相同的成员，按单独安装时确定的版本检查 SDK、直接和间接依赖。
   每个进程最多容纳 5 个插件。
@@ -67,7 +57,7 @@ Core 通过处理器的注册信息确定所属插件，包括交互卡片的归
   单独重载或升级后的插件使用独立进程，下一次全量启动再规划分组。
 - 同组插件共享模块缓存、事件循环和依赖包。同步阻塞会拖慢同组插件，进程崩溃会中断同组调用。
   在 60 秒内连续两次检测到组进程退出时，Core 自动将其拆为独立进程。
-  逻辑连接无法隔离同一进程中的恶意代码，请只将彼此可信的插件放在同一个信任组。
+  同组插件能访问彼此的进程内数据。逻辑连接无法隔离恶意代码，请只安装可信来源的插件。
 - 插件自行创建的后台任务可能在停用后继续运行。请保存任务句柄，在 `@lifecycle.shutdown`
   中取消并等待这些任务，关闭连接和文件。若 `@lifecycle.startup` 失败或被取消，插件应在启动
   逻辑中清理已创建的资源。启动未完成时不会调用 `shutdown`。

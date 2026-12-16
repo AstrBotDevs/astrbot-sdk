@@ -1,4 +1,4 @@
-"""One private stdio link for a fixed set of mutually trusted plugins.
+"""One private stdio link for a fixed set of local plugins.
 
 Each slot carries an unchanged SDK protocol stream. One ASCII digit precedes
 each JSON line. An empty line for a slot signals EOF from Host to Runner.
@@ -151,7 +151,7 @@ class _GroupClient(StdioPluginClient):
 
 
 class StdioRunnerGroup:
-    """Own one local worker. Only group plugins trusted to share a Python process."""
+    """Own one local worker. Members share Python state and the event loop."""
 
     def __init__(
         self,

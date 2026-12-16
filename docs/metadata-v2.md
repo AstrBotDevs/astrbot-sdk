@@ -78,13 +78,13 @@ v2 保留当前字段及语义：
 
 运行模式和 transport 不写入插件元数据：
 
-- SDK 插件由独立 Runner 执行。
+- SDK 插件由 Core 进程外的 Runner 执行。
 - stdio 或 WebSocket 由 Host 按部署方式选择。
 - 同一插件代码不能依赖具体 transport。
 
 ### 选择 SDK 包版本
 
-Core 默认为每个本地 SDK 插件创建独立的 Python 虚拟环境。管理员可选择[为互信插件分组](./plugin-runtime-model.md#本地-runner-分组)。
+Core 为每个本地 Runner 准备 Python 虚拟环境。[自动分组](./plugin-runtime-model.md#本地-runner-分组)的插件共享同一个环境。
 默认情况下，Core 在其中安装与自身使用的版本一致的 `astrbot-sdk`。
 如需指定版本，请在插件根目录的 `pyproject.toml` 中将它加入 `[project]` 的 `dependencies` 列表。
 例如，包源提供 `0.0.1a1` 时，可以这样固定版本。

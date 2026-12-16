@@ -3,15 +3,16 @@
 This package contains the public API and transport-independent runtime used by
 AstrBot SDK plugins.
 
-This alpha requires Python 3.12+. By default, Core creates a separate virtual environment
-for every local SDK plugin, including the [Hello plugin](https://github.com/AstrBotDevs/astrbot-sdk/tree/main/examples/hello).
-Core normally installs its own version of `astrbot-sdk` in each environment.
-Runner environments do not inherit Core's site-packages.
+This alpha requires Python 3.12+. Local Runners use virtual environments that
+do not inherit Core's site-packages. By default, Core installs its own version
+of `astrbot-sdk` in each environment, including the one used by the
+[Hello plugin](https://github.com/AstrBotDevs/astrbot-sdk/tree/main/examples/hello).
 
-A compatible Host can [group mutually trusted local plugins](./docs/plugin-runtime-model.md#本地-runner-分组)
-in one process and virtual environment. Each member retains its own SDK session
-and grants. Members share Python state and the event loop, so test plugins
-individually as well and always declare every dependency they use.
+At startup, Core [automatically groups compatible local plugins](./docs/plugin-runtime-model.md#本地-runner-分组)
+with basic capabilities into a shared process and virtual environment. Plugins
+that declare special or unknown capabilities run separately. Each member retains
+its own SDK session and grants. Members share Python state and the event loop,
+so only run code you trust and test each plugin individually as well.
 
 Declare the third-party packages your plugin imports in the `dependencies`
 list under `[project]` in `pyproject.toml`. Core reads `requirements.txt`
@@ -33,7 +34,7 @@ The current minimum implementation includes:
 - plugin entrypoint loading;
 - coroutine and async-generator handler invocation;
 - protocol v1 frames and SDK DTO codecs;
-- isolated stdio Runner and Host client;
+- dedicated and shared stdio Runners with a Host client;
 - bidirectional Peer requests with connection-bound capability grants;
 - cross-process yield/ack flow control;
 - `ctx.storage` (Host-held plugin KV) and `ctx.messages.send` services;
