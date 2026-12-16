@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from astrbot_sdk.errors import InvalidRequest, RemoteHostError, RemotePluginError
-from astrbot_sdk.protocol import ProtocolFrame, RequestFrame
+from astrbot_sdk.protocol import CancelFrame, ProtocolFrame, RequestFrame
 from astrbot_sdk.runtime.peer import Peer
 
 
@@ -100,6 +100,14 @@ async def test_peer_propagates_request_cancellation() -> None:
         with pytest.raises(asyncio.CancelledError):
             await call
         await asyncio.wait_for(cancelled.wait(), timeout=1)
+
+        # The read loop may receive both frames before the handler ever runs.
+        await runner_peer.receive(RequestFrame(id="early", method="runner.wait"))
+        task = runner_peer._inbound["early"]
+        await runner_peer.receive(CancelFrame(id="early"))
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert "early" not in runner_peer._inbound
     finally:
         await host_peer.close()
         await runner_peer.close()

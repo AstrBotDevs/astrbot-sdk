@@ -139,6 +139,8 @@ class Peer:
                 raise InvalidRequest(f"duplicate inbound request id: {frame.id}")
             task = asyncio.create_task(self._run_inbound_request(frame))
             self._inbound[frame.id] = task
+            # A newly created task may be cancelled before its first instruction.
+            task.add_done_callback(lambda _, key=frame.id: self._inbound.pop(key, None))
             return True
 
         if isinstance(frame, CancelFrame):
@@ -208,5 +210,3 @@ class Peer:
             )
             with contextlib.suppress(Exception):
                 await self._send(ErrorFrame(id=frame.id, code=code, message=str(exc)))
-        finally:
-            self._inbound.pop(frame.id, None)

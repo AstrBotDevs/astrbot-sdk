@@ -210,6 +210,10 @@ class PluginServer:
                             else self._run_invocation(frame, acknowledgements)
                         )
                         self._invocations[frame.id] = (task, acknowledgements)
+                        # A cancellation can arrive before the coroutine starts.
+                        task.add_done_callback(
+                            lambda _, key=frame.id: self._invocations.pop(key, None)
+                        )
                     elif await self._peer.receive(frame):
                         continue
                     elif isinstance(frame, AckFrame):
@@ -572,8 +576,6 @@ class PluginServer:
                 exc.code if isinstance(exc, AstrBotSDKError) else "PLUGIN_RUNTIME_ERROR"
             )
             await self._send(ErrorFrame(id=frame.id, code=code, message=str(exc)))
-        finally:
-            self._invocations.pop(frame.id, None)
 
     async def _run_invocation(
         self,
@@ -649,8 +651,6 @@ class PluginServer:
                 exc.code if isinstance(exc, AstrBotSDKError) else "PLUGIN_RUNTIME_ERROR"
             )
             await self._send(ErrorFrame(id=frame.id, code=code, message=str(exc)))
-        finally:
-            self._invocations.pop(frame.id, None)
 
     async def _invoke_host_capability_stream(
         self,
@@ -667,6 +667,7 @@ class PluginServer:
         stream_id = f"runner-cap-stream:{uuid.uuid4().hex}"
         queue: asyncio.Queue[ProtocolFrame | Exception] = asyncio.Queue()
         self._capability_streams[stream_id] = queue
+        completed = False
         try:
             await self._send(
                 RequestFrame(
@@ -689,8 +690,10 @@ class PluginServer:
                         AckFrame(id=stream_id, sequence=frame.sequence),
                     )
                 elif isinstance(frame, ResponseFrame):
+                    completed = True
                     return
                 elif isinstance(frame, ErrorFrame):
+                    completed = True
                     raise RemoteHostError(frame.code, frame.message)
                 else:
                     raise InvalidRequest(
@@ -698,6 +701,12 @@ class PluginServer:
                     )
         finally:
             self._capability_streams.pop(stream_id, None)
+            if not completed:
+                # The Host may be waiting for the next ACK or a provider chunk.
+                # Cleanup must not leave the handler waiting on a broken link.
+                with contextlib.suppress(HostUnavailable, TimeoutError):
+                    async with asyncio.timeout(1):
+                        await self._send(CancelFrame(id=stream_id))
 
     async def _stop_plugin(self) -> None:
         """Cancel active invocations and stop the loaded plugin."""

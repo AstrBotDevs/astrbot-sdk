@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 from typing import Any
@@ -61,6 +62,7 @@ async def test_stdio_end_to_end_llm_generate_and_stream(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
+from contextlib import aclosing
 from astrbot_sdk import MessageEvent, Star, on
 
 class TestPlugin(Star):
@@ -72,24 +74,34 @@ class TestPlugin(Star):
     @on.command("flow")
     async def flow(self, event: MessageEvent, question: str):
         chunks = []
-        async for chunk in self.context.llm.stream(question):
-            chunks.append(chunk.delta)
+        async with aclosing(self.context.llm.stream(question)) as stream:
+            async for chunk in stream:
+                chunks.append(chunk.delta)
+                if question == "early":
+                    break
         yield event.plain_result(f"streamed:{''.join(chunks)}")
 """,
         required_capabilities=("llm.generate",),
     )
 
-    stream_requests: list[dict[str, Any]] = []
+    waiting = asyncio.Event()
+    closed: asyncio.Queue[str] = asyncio.Queue()
 
     async def host_handler(grant: CapabilityGrant, operation: str, payload: Any):
         if operation == "generate":
             return {"response": ChatResponse(content="one-shot")}
         if operation == "generate_stream":
-            stream_requests.append(payload)
 
             async def gen():
-                for piece in ("hel", "lo", "!"):
-                    yield ChatChunk(delta=piece)
+                question = payload["messages"][0].content
+                try:
+                    yield ChatChunk(delta="hel")
+                    if question == "cancel":
+                        waiting.set()
+                        await asyncio.Event().wait()
+                    yield ChatChunk(delta="lo!")
+                finally:
+                    closed.put_nowait(question)
 
             return gen()
         raise AssertionError(operation)
@@ -106,11 +118,23 @@ class TestPlugin(Star):
         results = [r async for r in client.invoke("ask", make_event(), question="q1")]
         assert [r.message.text for r in results if r] == ["once:one-shot"]
 
-        results = [r async for r in client.invoke("flow", make_event(), question="q2")]
-        assert [r.message.text for r in results if r] == [
-            "streamed:hel lo!".replace(" ", "")
-        ]
-        assert stream_requests[0]["messages"][0].content == "q2"
+        for question, expected in (("full", "hello!"), ("early", "hel")):
+            stream = client.invoke("flow", make_event(), question=question)
+            assert [r.message.text async for r in stream if r] == [
+                f"streamed:{expected}"
+            ]
+            assert await asyncio.wait_for(closed.get(), 2) == question
+
+        stream = client.invoke("flow", make_event(), question="cancel")
+        call = asyncio.create_task(anext(stream))
+        await asyncio.wait_for(waiting.wait(), 2)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        assert await asyncio.wait_for(closed.get(), 2) == "cancel"
+        assert await client.ping()
+        assert not client._capability_stream_acks
+        assert not client._peer._inbound
     finally:
         await client.close()
 

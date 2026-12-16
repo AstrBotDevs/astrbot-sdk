@@ -821,6 +821,9 @@ class PluginClient:
                 frame = decode_frame(line)
                 if await peer.receive(frame):
                     continue
+                if isinstance(frame, CancelFrame):
+                    # The stream may have finished while cancellation was in flight.
+                    continue
                 if isinstance(frame, (ErrorFrame, ResponseFrame, YieldFrame)):
                     queue = self._streams.get(frame.id)
                     if queue is not None:
