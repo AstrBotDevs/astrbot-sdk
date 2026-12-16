@@ -1,3 +1,4 @@
+from .client import HandlerDescriptor, PluginClient, PluginHandshake
 from .loader import LoadedPlugin, load_plugin
 from .metadata import (
     CapabilityDeclarations,
@@ -8,7 +9,8 @@ from .metadata import (
     parse_metadata,
     read_metadata,
 )
-from .stdio_client import HandlerDescriptor, PluginHandshake, StdioPluginClient
+from .stdio_client import StdioPluginClient
+from .stdio_runner import StdioRunner
 from .stdio_server import StdioPluginServer, serve_stdio_plugin
 from .transport import (
     FrameTransport,
@@ -27,11 +29,13 @@ __all__ = [
     "FrameTransport",
     "HandlerDescriptor",
     "LoadedPlugin",
+    "PluginClient",
     "PluginHandshake",
     "PluginMetadata",
     "RuntimeMetadata",
     "StdioPluginClient",
     "StdioPluginServer",
+    "StdioRunner",
     "StdioTransport",
     "StreamTransport",
     "WSPluginClient",

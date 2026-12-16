@@ -9,7 +9,7 @@ import pytest
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
 from astrbot_sdk.errors import HostUnavailable, RemotePluginError
 from astrbot_sdk.protocol import CancelFrame
-from astrbot_sdk.runtime.group import StdioRunnerGroup
+from astrbot_sdk.runtime import PluginClient, StdioRunner
 
 from .test_stdio_transport import write_plugin
 
@@ -27,6 +27,27 @@ class TestPlugin(Star):
 """
 
 
+async def test_single_runner_uses_the_same_channel_contract(tmp_path: Path) -> None:
+    root = tmp_path / "solo"
+    write_plugin(root, PLUGIN)
+    worker = await StdioRunner.spawn(
+        [root], python_executable=sys.executable, env={}, logger=LOGGER
+    )
+    try:
+        peer = worker.client(
+            root, capability_handler=None, logger=LOGGER, start_timeout=10
+        )
+        assert type(peer) is PluginClient
+        await peer.start()
+        assert await peer.ping()
+        with pytest.raises(ValueError):
+            worker.claim(root)
+        await peer.close()
+        assert await asyncio.wait_for(worker.wait_exited(), timeout=5) == 0
+    finally:
+        await worker.close()
+
+
 async def test_group_binds_peers_and_unloads_one_member(tmp_path: Path) -> None:
     a, b, bad = (tmp_path / name for name in ("a", "b", "bad"))
     for root in (a, b):
@@ -37,7 +58,7 @@ async def test_group_binds_peers_and_unloads_one_member(tmp_path: Path) -> None:
         assert op == "get" and payload["key"] == grant.scope["owner"]
         return {"value": grant.scope["owner"]}
 
-    group = await StdioRunnerGroup.spawn(
+    group = await StdioRunner.spawn(
         [a, b, bad], python_executable=sys.executable, env={}, logger=LOGGER
     )
 
@@ -96,7 +117,7 @@ async def test_group_crash_fails_pending_calls_and_cancels_host_work(
         finally:
             cancelled.append(payload["key"])
 
-    group = await StdioRunnerGroup.spawn(
+    group = await StdioRunner.spawn(
         roots, python_executable=sys.executable, env={}, logger=LOGGER
     )
     clients = [
@@ -125,7 +146,7 @@ async def test_late_frames_after_shutdown_do_not_block_siblings(tmp_path: Path) 
     roots = [tmp_path / "a", tmp_path / "b"]
     for root in roots:
         write_plugin(root, PLUGIN)
-    group = await StdioRunnerGroup.spawn(
+    group = await StdioRunner.spawn(
         roots, python_executable=sys.executable, env={}, logger=LOGGER
     )
     first, second = [

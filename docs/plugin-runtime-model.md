@@ -73,6 +73,12 @@ Core 在启动或全量重载时自动为本地 stdio 插件分组，无需额�
 
 stdio 和 WebSocket 是同一套 RPC 协议的两种 transport。插件 API、消息结构和调用语义不能因 transport 改变。
 
+Host 为每个插件创建一个 `PluginClient`，通过 `FrameTransport` 完成握手、调用和取消。
+本地 `StdioRunner` 管理一个进程。单插件使用原有的 stdio 帧，多插件为每个成员分配独立通道。
+外部 Runner 通过认证后，Host 直接将 WebSocket 连接交给同一个 RPC 客户端。
+每个 Runner 只做一次心跳和退出监测，插件各自保留授权、配置和注册信息。
+共享进程重启后，只有重新初始化失败的成员会单独重试。
+
 已实现的第一版 frame 和调用流程见 [protocol-v1.md](./protocol-v1.md)。
 
 ```text
