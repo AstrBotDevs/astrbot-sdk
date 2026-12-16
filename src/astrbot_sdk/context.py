@@ -113,11 +113,13 @@ class PluginContext[ConfigT]:
 
     async def get_locale(self, umo: UMO | None = None) -> str:
         """Resolve the bot reply language for this session or the default profile."""
-        return await self._invoke_capability(
-            "session.locale",
-            "get",
-            {"umo": umo if umo is not None else self._ambient_umo()},
-        )
+        if umo is None:
+            umo = self._ambient_umo()
+        payload: dict[str, Any] = {"umo": umo}
+        event = self._ambient_event()
+        if event and event._source_token and event.umo == umo:
+            payload["source_token"] = event._source_token
+        return await self._invoke_capability("session.locale", "get", payload)
 
     def _register_dynamic_tool(
         self,

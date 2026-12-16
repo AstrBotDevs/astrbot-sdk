@@ -886,7 +886,7 @@ ID，`history` 是 JSON 字符串。使用 `append_message(content, cid=cid)`
 本插件的视图动作，并通过 `event.get_ui_interaction()` 读取快照。
 工具可返回带名称的 `ViewResult` 来创建视图。
 
-`await ctx.get_locale()` 获取当前会话的 bot 回复语言，后台调用时采用默认配置。
+`await ctx.get_locale()` 按当前消息的配置快照获取 bot 回复语言，后台调用时采用默认配置。
 也可指定 UMO。`session.locale` 默认授予，无需在 `metadata.yaml` 中声明。
 `hooks.agent_end` 可以接收
 `astrbot_sdk.hooks.AgentEnd`，包含结束原因、错误和可空的最终模型响应。
