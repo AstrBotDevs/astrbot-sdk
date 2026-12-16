@@ -137,14 +137,22 @@ def _command_params_schema(registration: HandlerRegistration) -> list[dict[str, 
 class PluginServer:
     """Serve one plugin over its assigned protocol channel."""
 
-    def __init__(self, plugin_root: Path, *, transport: FrameTransport) -> None:
+    def __init__(
+        self,
+        plugin_root: Path,
+        *,
+        transport: FrameTransport,
+        data_dir: Path | None = None,
+    ) -> None:
         """Prepare a Runner-side peer without opening a process or socket.
 
         Args:
             plugin_root: Plugin repository root.
             transport: Ordered channel connected to the Host.
+            data_dir: Local path assigned by the process launcher, never by RPC.
         """
         self.plugin_root = plugin_root.resolve()
+        self._data_dir = data_dir
         self._transport = transport
         self.loaded_plugin: LoadedPlugin | None = None
         self._peer = Peer(
@@ -397,6 +405,7 @@ class PluginServer:
             config = decode_value(frame.params.get("config"))
             loaded = load_plugin(
                 self.plugin_root,
+                data_dir=self._data_dir,
                 astrbot_version=frame.params.get("astrbot_version"),
                 config=config,
                 granted_capabilities=CapabilitySet(grants),

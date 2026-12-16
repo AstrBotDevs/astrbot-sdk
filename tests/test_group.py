@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -21,6 +22,9 @@ from astrbot_sdk import Star, on
 class TestPlugin(Star):
     @on.command("who")
     async def who(self):
+        if "directory" in self.config:
+            assert str(self.context.data_dir) == self.config["directory"]
+            assert self.context.data_dir == self.context.storage.data_dir
         name = await self.context.storage.get(self.config["key"])
         yield f"{os.getpid()}:{name}"
         yield "done"
@@ -66,8 +70,12 @@ async def test_group_binds_peers_and_unloads_one_member(tmp_path: Path) -> None:
         assert op == "get" and payload["key"] == grant.scope["owner"]
         return {"value": grant.scope["owner"]}
 
+    paths = {str(p.resolve()): str(tmp_path / "files" / p.name) for p in (a, b, bad)}
     group = await StdioRunner.spawn(
-        [a, b, bad], python_executable=sys.executable, env={}, logger=LOGGER
+        [a, b, bad],
+        python_executable=sys.executable,
+        env={"ASTRBOT_SDK_DATA_DIRS": json.dumps(paths)},
+        logger=LOGGER,
     )
 
     def member(root):
@@ -77,7 +85,7 @@ async def test_group_binds_peers_and_unloads_one_member(tmp_path: Path) -> None:
 
     async def start(client, name):
         await client.start(
-            config={"key": name},
+            config={"key": name, "directory": str(tmp_path / "files" / name)},
             granted_capabilities=CapabilitySet(
                 [CapabilityGrant("storage.kv", {"owner": name})]
             ),

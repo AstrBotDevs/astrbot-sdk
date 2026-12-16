@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -39,8 +40,13 @@ class StdioPluginServer(PluginServer):
             writer = os.fdopen(os.dup(1), "wb", closefd=True)
             os.dup2(2, 1)
             sys.stdout = sys.stderr
+        # A shared worker has one environment but a distinct path per installation.
+        paths = os.environ.get("ASTRBOT_SDK_DATA_DIRS")
         super().__init__(
             plugin_root,
+            data_dir=Path(json.loads(paths)[str(plugin_root.resolve())])
+            if paths
+            else None,
             transport=transport
             or StdioTransport(reader or sys.stdin.buffer, writer or sys.stdout.buffer),
         )

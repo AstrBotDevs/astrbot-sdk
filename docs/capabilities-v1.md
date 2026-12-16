@@ -71,7 +71,7 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | `ctx.logger` | 带插件身份的日志 |
 | `ctx.capabilities` | 当前插件最近一次同步的 capability 授权 |
 | `ctx.get_locale(umo=None)` | 查询会话的回复语言，后台省略 UMO 时使用默认配置 |
-| `ctx.storage.data_dir` | Runner 本地的插件专属持久化目录 |
+| `ctx.data_dir`、`ctx.storage.data_dir` | 同一个 `Path`。本地插件由 Core 按安装目录分配，外部 Runner 自行管理 |
 | `ctx.storage.get/set/delete` | Host 保存的插件专属 KV |
 | `ctx.assets.upload/download/temporary/release` | 在 Runner 与 Host 之间传输附件，指定保存时间或主动释放 |
 | `lifecycle.*` | 当前插件的加载、配置更新和卸载 |
