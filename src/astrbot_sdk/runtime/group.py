@@ -291,7 +291,17 @@ class StdioRunnerGroup:
 
     async def wait_exited(self) -> int | None:
         """Return the physical worker's exit code when it stops."""
-        return await self._process.wait()
+        # Process.wait() can wait for inherited stderr handles long after the
+        # worker exits. The protocol FD is private. Park until EOF, then let
+        # the child watcher publish the exit status. Cancelling a member's
+        # wait must not cancel the shared reader.
+        if self._reader is not None and self._process.returncode is None:
+            await asyncio.wait((self._reader,))
+        while self._process.returncode is None:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(0.1):
+                    return await self._process.wait()
+        return self._process.returncode
 
     def kill_process(self) -> None:
         """Force the entire group to exit, for process-level recovery only."""
