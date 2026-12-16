@@ -8,9 +8,8 @@ from typing import Any
 
 _CAPABILITY_ID_PATTERN = re.compile(r"^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+$")
 
-# Capabilities that are always granted without user authorization. They only
-# expose plugin-scoped resources, so the Host grants them implicitly.
-DEFAULT_CAPABILITY_IDS = frozenset({"storage.kv", "assets.transfer"})
+# Plugin-scoped storage and transfers, plus the bot's reply language.
+DEFAULT_CAPABILITY_IDS = frozenset({"storage.kv", "assets.transfer", "session.locale"})
 
 
 @dataclass(frozen=True, slots=True)

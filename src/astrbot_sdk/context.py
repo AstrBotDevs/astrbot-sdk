@@ -15,6 +15,7 @@ from .decision import DecisionService
 from .errors import CapabilityDenied, HostUnavailable, RemoteError, map_remote_error
 from .events import UMO, MessageEvent
 from .llm import LLMService
+from .personas import PersonaService
 from .plugin_service import PluginServiceRegistry
 from .plugins import PluginRegistryService
 from .protocol_registry import register_protocol_dataclass
@@ -68,6 +69,7 @@ class PluginContext[ConfigT]:
     storage: PluginStorage = field(init=False)
     messages: MessageService = field(init=False)
     conversations: ConversationService = field(init=False)
+    personas: PersonaService = field(init=False)
     assets: AssetService = field(init=False)
     plugins: PluginRegistryService = field(init=False)
     service: PluginServiceRegistry = field(init=False)
@@ -97,6 +99,7 @@ class PluginContext[ConfigT]:
         self.storage = PluginStorage(self, self.data_dir)
         self.messages = MessageService(self)
         self.conversations = ConversationService(self)
+        self.personas = PersonaService(self)
         self.assets = AssetService(self)
         self.plugins = PluginRegistryService(self)
         self.service = PluginServiceRegistry(self)

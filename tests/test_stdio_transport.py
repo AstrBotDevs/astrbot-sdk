@@ -476,6 +476,7 @@ class TestPlugin(Star):
         assert handshake.capabilities == (
             "llm.generate",
             "assets.transfer",
+            "session.locale",
             "storage.kv",
         )
         with pytest.raises(RemotePluginError) as exc_info:

@@ -174,6 +174,7 @@ class TestPlugin(Star):
                 assert handshake.capabilities == (
                     "llm.generate",
                     "assets.transfer",
+                    "session.locale",
                     "storage.kv",
                 )
                 stream = client.invoke("ask")

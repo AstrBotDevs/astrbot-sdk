@@ -62,7 +62,7 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 
 ## 默认可用接口
 
-以下接口不需要用户授权。它们只能访问插件自身资源或当前调用上下文：
+以下接口默认可用，无需在 `metadata.yaml` 中显式声明。
 
 | 接口 | 语义 |
 | --- | --- |
@@ -70,6 +70,7 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | `ctx.config` | 当前插件自己的类型化配置 |
 | `ctx.logger` | 带插件身份的日志 |
 | `ctx.capabilities` | 当前插件最近一次同步的 capability 授权 |
+| `ctx.get_locale(umo=None)` | 查询会话的回复语言，后台省略 UMO 时使用默认配置 |
 | `ctx.storage.data_dir` | Runner 本地的插件专属持久化目录 |
 | `ctx.storage.get/set/delete` | Host 保存的插件专属 KV |
 | `ctx.assets.upload/download/temporary/release` | 在 Runner 与 Host 之间传输附件，指定保存时间或主动释放 |
@@ -78,7 +79,7 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | `event.plain_result`、`event.image_result`、`event.chain_result` | 为当前消息事件构造回复 Result |
 | `yield` | 把控制权交给后续 Pipeline |
 
-默认接口必须有插件级命名空间、大小限制和配额。插件数据目录是 Runner 本地路径；Host 不能直接使用该路径。SDK 在序列化消息时把本地图片、文件、音频和视频转换为 `AssetRef`。
+存储和附件传输使用插件级命名空间、大小限制和配额。插件数据目录是 Runner 本地路径；Host 不能直接使用该路径。SDK 在序列化消息时把本地图片、文件、音频和视频转换为 `AssetRef`。
 
 通过 `return` 或 `yield` 提交 `MessageResult` 或 `MessageLike` 由 Core 流水线处理，无需 `message.send`。
 
@@ -126,7 +127,7 @@ hook 收到的是 Runner 本地可写 DTO，不是 Host 内部可变对象。插
 
 | Capability | 允许的行为 |
 | --- | --- |
-| `session.locale` | 查询当前会话或默认配置的 bot 回复语言 |
+| `session.locale` | 默认授予。查询当前会话或默认配置的 bot 回复语言 |
 | `conversation.read` | 读取指定 UMO 的对话和消息上下文 |
 | `conversation.write` | 创建、切换、更新和删除对话，追加消息和插件事件，从已保存的位置创建分支 |
 | `persona.read` | 读取 Persona 列表、指定 Persona 和 UMO 当前生效的 Persona |
@@ -423,18 +424,25 @@ SDK 的 `get_conversations()` 在消息处理器里默认查询当前会话。�
 
 ### Persona
 
+`ctx.personas` 需要声明 `persona.read`。它允许读取所有人格的系统提示词。
+方法与 Core 的 `context.persona_manager` 对应。
+
 ```python
 class PersonaService:
-    async def current(
-        self,
-        umo: UMO,
-        *,
-        conversation_id: str | None = None,
-    ) -> PersonaInfo: ...
-
-    async def get(self, persona_id: str) -> PersonaInfo | None: ...
-    async def list(self) -> list[PersonaInfo]: ...
+    async def get_persona(self, persona_id: str) -> Persona: ...
+    async def get_all_personas(self) -> list[Persona]: ...
+    async def resolve_selected_persona(
+        self, *, umo: UMO | str, platform_name: str
+    ) -> tuple[str | None, Personality | None, bool]: ...
 ```
+
+`Persona` 和 `Personality` 位于 `astrbot_sdk.personas`。前两个方法返回已保存的
+人格快照，可用 `persona.system_prompt` 读取提示词。按 ID 查询不存在的人格会抛出
+`ValueError`。对于 `tools` 和 `skills`，`None` 表示全部可用，`[]` 表示全部禁用。
+
+`resolve_selected_persona` 使用 Core 的会话配置选择人格。在处理器中查询当前
+UMO 时，它会使用本条消息的配置快照。返回值依次为人格 ID、人格字典和是否使用
+WebChat 专用默认提示词。字典只包含公开字段，可能为 `None`。
 
 ### HTML 和文本转图片
 

@@ -151,16 +151,16 @@ def _filter_grants(
     metadata: PluginMetadata,
     grants: CapabilitySet,
 ) -> CapabilitySet:
-    missing = metadata.capabilities.required_ids - set(grants)
+    missing = metadata.capabilities.required_ids - DEFAULT_CAPABILITY_IDS - set(grants)
     if missing:
         capability_id = sorted(missing)[0]
         raise CapabilityDenied(f"required capability was not granted: {capability_id}")
-    declared = metadata.capabilities.all_ids
+    allowed = metadata.capabilities.all_ids | DEFAULT_CAPABILITY_IDS
     return CapabilitySet(
-        [grant for grant in grants.values() if grant.id in declared]
+        [grant for grant in grants.values() if grant.id in allowed]
         + [
             CapabilityGrant(id=capability_id)
-            for capability_id in sorted(DEFAULT_CAPABILITY_IDS - declared)
+            for capability_id in sorted(DEFAULT_CAPABILITY_IDS.difference(grants))
         ]
     )
 

@@ -216,17 +216,20 @@ class PluginClient:
         granted_capabilities: CapabilitySet | None,
     ) -> CapabilitySet:
         """Restrict local grants to the manifest and add SDK defaults."""
-        requested = (granted_capabilities or CapabilitySet()).values()
+        requested = granted_capabilities or CapabilitySet()
         declared = (
             load_metadata(self.plugin_root).capabilities.all_ids
             if self.plugin_root is not None
-            else {grant.id for grant in requested}
+            else set(requested)
         )
+        allowed = declared | DEFAULT_CAPABILITY_IDS
         return CapabilitySet(
-            [grant for grant in requested if grant.id in declared]
+            [grant for grant in requested.values() if grant.id in allowed]
             + [
                 CapabilityGrant(id=capability_id)
-                for capability_id in sorted(DEFAULT_CAPABILITY_IDS - declared)
+                for capability_id in sorted(
+                    DEFAULT_CAPABILITY_IDS.difference(requested)
+                )
             ]
         )
 

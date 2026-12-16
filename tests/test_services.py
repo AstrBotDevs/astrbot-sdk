@@ -78,6 +78,21 @@ async def test_storage_is_denied_without_default_grant() -> None:
 
 
 @pytest.mark.asyncio
+async def test_personas_require_a_grant_and_preserve_webchat_selection() -> None:
+    async def invoker(capability: str, operation: str, payload: dict[str, Any]):
+        assert (capability, operation) == ("persona.read", "resolve_selected_persona")
+        assert payload == {"umo": "webchat:FriendMessage:1", "platform_name": "webchat"}
+        return ["_chatui_default_", None, True]
+
+    with pytest.raises(CapabilityDenied):
+        await make_context(invoker=invoker).personas.get_all_personas()
+    ctx = make_context(grants=CapabilitySet.from_ids("persona.read"), invoker=invoker)
+    assert await ctx.personas.resolve_selected_persona(
+        umo="webchat:FriendMessage:1", platform_name="webchat"
+    ) == ("_chatui_default_", None, True)
+
+
+@pytest.mark.asyncio
 async def test_messages_send_returns_receipt() -> None:
     async def invoker(capability: str, operation: str, payload: dict[str, Any]):
         assert capability == "message.send"
@@ -138,9 +153,11 @@ def write_plugin(
     (plugin_root / "main.py").write_text(source, encoding="utf-8")
 
 
+@pytest.mark.parametrize("required", [(), ("session.locale",)])
 def test_loader_grants_default_capabilities_and_data_dir(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    required: tuple[str, ...],
 ) -> None:
     plugin_root = tmp_path / "defaults"
     write_plugin(
@@ -153,10 +170,13 @@ class TestPlugin(Star):
     async def hello(self):
         return "hi"
 """,
+        required_capabilities=required,
     )
     monkeypatch.setenv("ASTRBOT_SDK_DATA_DIR", str(tmp_path / "sdk-data"))
     loaded = load_plugin(plugin_root)
     assert loaded.instance.context.capabilities.has("storage.kv")
+    assert loaded.instance.context.capabilities.has("session.locale")
+    assert not loaded.instance.context.capabilities.has("persona.read")
     expected = tmp_path / "sdk-data" / loaded.metadata.plugin_id.replace("/", "_")
     assert loaded.instance.context.storage.data_dir == expected
     assert expected.is_dir()

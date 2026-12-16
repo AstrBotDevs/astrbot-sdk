@@ -717,6 +717,31 @@ if self.context.capabilities.has("llm.generate"):
 - optional capability 未授予时，插件继续启动，对应 handler 和服务调用不可用。
 - capability 校验以 Host 为准，`ctx.capabilities` 不能代替 Host 鉴权。
 
+### 读取人格
+
+在 `metadata.yaml` 中声明 `persona.read` 后，可以查询已保存的人格和会话生效的人格。
+
+```yaml
+capabilities:
+  required:
+    - id: persona.read
+```
+
+```python
+personas = self.context.personas
+saved = await personas.get_all_personas()
+default = await personas.get_persona("default")
+persona_id, selected, use_webchat_default = await personas.resolve_selected_persona(
+    umo=event.umo, platform_name=event.platform.type
+)
+if selected is not None:
+    prompt = selected["prompt"]
+```
+
+已保存的人格通过 `default.system_prompt` 读取提示词。生效人格由 Core 按会话配置
+选择。WebChat 使用专用默认提示词时返回 `("_chatui_default_", None, True)`，
+显式关闭人格时返回 `("[%None]", None, False)`。请避免将系统提示词写入日志或回复。
+
 ### 插件服务
 
 与 Core 共用服务注册表。`metadata.yaml` 中 `dependencies: {"acme/search": ">=1,<2"}` 表示硬依赖，
@@ -862,5 +887,6 @@ ID，`history` 是 JSON 字符串。使用 `append_message(content, cid=cid)`
 工具可返回带名称的 `ViewResult` 来创建视图。
 
 `await ctx.get_locale()` 获取当前会话的 bot 回复语言，后台调用时采用默认配置。
-也可指定 UMO。声明 `session.locale`。`hooks.agent_end` 可以接收
+也可指定 UMO。`session.locale` 默认授予，无需在 `metadata.yaml` 中声明。
+`hooks.agent_end` 可以接收
 `astrbot_sdk.hooks.AgentEnd`，包含结束原因、错误和可空的最终模型响应。
