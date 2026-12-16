@@ -12,7 +12,7 @@ Runner 读取并校验 `metadata.yaml`，注册 SDK handler，通过握手向 Ho
 插件身份和 handler 元数据。Host 把 handler 接入消息管线。元数据缺失或无效时，
 Runner 报错。参见 [metadata-v2.md](./metadata-v2.md)。
 
-SDK 用类型化接口发送 capability 请求。Host 将授权绑定到 Runner 连接，
+SDK 用类型化接口发送 capability 请求。Host 将授权绑定到插件的逻辑连接，
 并在执行 RPC 前检查请求所需的 capability。能力范围仅涵盖 Host 提供的服务，
 进程对本机文件系统和网络的访问由部署环境控制。参见
 [capabilities-v1.md](./capabilities-v1.md)。
@@ -24,7 +24,7 @@ SDK 用类型化接口发送 capability 请求。Host 将授权绑定到 Runner 
 | 环节 | 进程内插件 | SDK 插件 |
 | --- | --- | --- |
 | Core 和 SDK 的 `runtime_kind` | `PluginRuntimeKind.IN_PROCESS`（`"in_process"`） | `PluginRuntimeKind.SDK`（`"sdk"`） |
-| Python 环境 | 与 Core 共用 | 每个本地插件使用[独立虚拟环境](./metadata-v2.md#选择-sdk-包版本)，外部 Runner 由部署方管理 |
+| Python 环境 | 与 Core 共用 | 本地插件默认使用[独立虚拟环境](./metadata-v2.md#选择-sdk-包版本)，外部 Runner 由部署方管理 |
 | 注册指令 | Core 读取 Python 方法签名 | Runner 在握手中声明路径、参数、默认值和过滤条件 |
 | 匹配消息 | Core 检查过滤条件并转换指令参数 | 同一套 Core 过滤器和参数转换逻辑，匹配后才发 RPC |
 | 执行处理器 | Core 调用插件方法 | Bridge 发送事件快照，Runner 执行方法并返回结果 |
@@ -42,6 +42,32 @@ is_sdk = ctx.plugin.runtime_kind is PluginRuntimeKind.SDK
 从早期开发版迁移时，请将 `info.runtime_mode` 改为 `info.runtime_kind`，将 `RuntimeMode.ISOLATED` 改为 `PluginRuntimeKind.SDK`，将 `RuntimeMode.IN_PROCESS` 改为 `PluginRuntimeKind.IN_PROCESS`。请从 `metadata.yaml` 的 `runtime` 中删除 SDK 版本声明。如需指定版本，请在[插件依赖](./metadata-v2.md#选择-sdk-包版本)中声明。
 
 Core 通过处理器的注册信息确定所属插件，包括交互卡片的归属。服务注册表统一检查服务归属、重复注册和异步方法。插件卸载后，之前获取的服务句柄失效。重新加载后需要重新获取句柄。
+
+## 本地 Runner 分组
+
+默认情况下，每个本地插件独占进程和虚拟环境。管理员可以在支持分组的 Core 上编辑
+`data/config/sdk_bridge_grants.json`，把互相信任的插件标为同一个 `trust_group`。
+保留已有配置，用完整的插件 ID 和实际安装目录名匹配。以下两项允许 Core 尝试合组。
+
+```json
+{
+  "acme/weather": {"installation": "astrbot_plugin_weather", "trust_group": "acme"},
+  "acme/clock": {"installation": "astrbot_plugin_clock", "trust_group": "acme"}
+}
+```
+
+重启 Core 或全量重载插件后生效。删除对应的 `trust_group` 并再次全量重载即可恢复独立运行。
+插件无法通过自己的清单加入信任组。仅本地 stdio 插件参与，声明特殊权限（例如 `plugin.reload`）
+的插件独立运行。组名只决定哪些插件可以共享进程，不授予任何能力。
+
+- Core 按单独安装时确定的版本检查 SDK、直接和间接依赖，每个进程最多容纳 5 个插件。
+  依赖不兼容、来源无法确认或分组传输不受支持时，保留独立运行路径。
+- 每个成员独立握手、初始化、注册、读写配置和调用 Host。单独停用或重载插件不会重启其他成员。
+  单独重载或升级后的插件使用独立进程，下一次全量启动再规划分组。
+- 同组插件共享模块缓存、事件循环和依赖包。同步阻塞会拖慢同组插件，进程崩溃会中断同组调用。
+  在 60 秒内连续两次检测到组进程退出时，Core 自动将其拆为独立进程。
+  逻辑连接无法隔离同一进程中的恶意代码，请只将彼此可信的插件放在同一个信任组。
+- 开发时也要在独立环境测试。共享环境可能包含只有其他成员声明的依赖，导致漏报的依赖不易发现。
 
 ## 观察插件运行情况
 

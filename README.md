@@ -3,10 +3,15 @@
 This package contains the public API and transport-independent runtime used by
 AstrBot SDK plugins.
 
-This alpha requires Python 3.12+. Core creates a separate virtual environment
+This alpha requires Python 3.12+. By default, Core creates a separate virtual environment
 for every local SDK plugin, including the [Hello plugin](https://github.com/AstrBotDevs/astrbot-sdk/tree/main/examples/hello).
-By default, Core installs its own version of `astrbot-sdk` in each environment.
-Each environment has its own packages and does not inherit Core's site-packages.
+Core normally installs its own version of `astrbot-sdk` in each environment.
+Runner environments do not inherit Core's site-packages.
+
+A compatible Host can [group mutually trusted local plugins](./docs/plugin-runtime-model.md#本地-runner-分组)
+in one process and virtual environment. Each member retains its own SDK session
+and grants. Members share Python state and the event loop, so test plugins
+individually as well and always declare every dependency they use.
 
 Declare the third-party packages your plugin imports in the `dependencies`
 list under `[project]` in `pyproject.toml`. Core reads `requirements.txt`

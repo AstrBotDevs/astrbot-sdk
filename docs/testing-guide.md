@@ -6,13 +6,13 @@
 ## 1. 架构一句话
 
 Core 通过 **SDK Bridge** 把插件放到独立的 **Runner 子进程**里运行，插件与 Core
-之间通过 JSON-RPC（stdio 或 WebSocket）通信。每个 SDK 插件一个进程，崩溃不连坐。
+之间通过 JSON-RPC（stdio 或 WebSocket）通信。本地插件默认独占进程。
 现有 `astrbot.api` 插件继续由 AstrBot 在进程内加载。
 
 ```
 ┌─────────────┐   stdio / WebSocket   ┌──────────────────┐
 │  AstrBot    │ ◄──── JSON-RPC ────►  │  Plugin Runner    │
-│  Core       │   (capabilities)      │  (每插件一进程)    │
+│  Core       │   (capabilities)      │  (可独占或共享)    │
 └─────────────┘                       └──────────────────┘
 ```
 
@@ -90,7 +90,7 @@ runtime:
 
 ## 6. 插件依赖隔离（per-plugin venv）
 
-Core 为每个本地 SDK 插件在 `data/plugin_venvs/<插件目录名>/<指纹>` 下准备独立虚拟环境。
+Core 默认为每个本地 SDK 插件在 `data/plugin_venvs/<插件目录名>/<指纹>` 下准备独立虚拟环境。
 即使是没有依赖文件的 Hello 示例，也会在自己的环境中安装与 Core 同版本的 SDK。
 如需[指定 SDK 包版本](./metadata-v2.md#选择-sdk-包版本)，请在插件的依赖文件中声明。
 
@@ -98,6 +98,9 @@ Core 为每个本地 SDK 插件在 `data/plugin_venvs/<插件目录名>/<指纹>
 请先将这些包补到插件的依赖文件中，再重载插件。
 首次安装时需要从可用包源获取缓存中缺少的依赖。需要镜像源时，设置 `UV_INDEX_URL` 或
 `PIP_INDEX_URL` 环境变量后重启 Core。依赖指纹不变时会复用已有环境。
+
+试验[本地 Runner 分组](./plugin-runtime-model.md#本地-runner-分组)时，检查组成员的进程号及 `sys.prefix`。
+共享环境位于 `data/sdk_runner_venvs/`，各插件应能独立响应、停用和重载。
 
 ## 7. 外部 Runner（可选：插件跑在另一台机器）
 

@@ -10,9 +10,9 @@
   （PYTHONPATH 会污染插件 venv 解析）；LLM key、DB 凭证等 core
   secret 全部隔离。显式项（`ASTRBOT_SDK_DATA_DIR`）经 `_extra_env` 覆盖层传入；venv 安装
   子进程复用同一张白名单。
-- [x] **每个本地 SDK 插件使用独立虚拟环境**。`sdk_bridge/venv.py` 为每个插件
+- [x] **本地 SDK 插件默认使用独立虚拟环境**。`sdk_bridge/venv.py` 为每个插件
   安装 SDK 和[插件依赖](./metadata-v2.md#选择-sdk-包版本)，不继承 Core 的
-  `site-packages`。无依赖文件的插件也使用独立环境。依赖指纹不变时复用已有环境。
+  `site-packages`。互信插件可由 Host 显式分组。依赖指纹不变时复用已有环境。
 - [x] **Runner supervisor**（已完成）：`sdk_bridge/supervisor.py` 的
   `RunnerSupervisor` 接管 client 生命周期——意外退出按 1s→30s 指数
   退避重启（60s 稳定后计数清零），60s 窗口 5 次崩溃打开熔断

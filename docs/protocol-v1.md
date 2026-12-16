@@ -15,7 +15,10 @@ frame 与调用语义。
 - `type`：frame 类型。
 - `id`：请求或 invocation ID，非空字符串。
 - 单个 frame 最大 8 MiB。
-- stdio 使用 UTF-8 JSON Lines，一个 frame 占一行。
+- 独立 stdio 使用 UTF-8 JSON Lines，一个 frame 占一行。
+- 本地分组传输先返回一行 `astrbot-stdio-group/1`，再在每行 JSON 前加一位 ASCII 数字区分逻辑连接。
+  Host 发送仅含该数字的行表示关闭该连接。槽位在进程存活期间不复用。
+  每个逻辑连接单独协商 RPC v1，分别处理授权、请求 ID、取消与 ACK。
 - stdout 只允许写协议 frame；插件日志和诊断信息写 stderr。
 - WebSocket 实现应将一个 JSON object 放在一个 text message 中，不增加另一套 envelope。
 
