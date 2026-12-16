@@ -3,10 +3,16 @@
 This package contains the public API and transport-independent runtime used by
 AstrBot SDK plugins.
 
-This alpha requires Python 3.12+. The Runner's installed `astrbot-sdk` version
-must satisfy both the Host's supported range and the plugin's `runtime.sdk_version`.
+This alpha requires Python 3.12+. Local Runners use Core's `astrbot-sdk` by
+default. To pin a version available from your package index, add a dependency
+such as `astrbot-sdk==0.0.1a1` to the plugin's `pyproject.toml` or
+`requirements.txt`. External Runner operators manage their own environment.
+
 The [Hello plugin](https://github.com/AstrBotDevs/astrbot-sdk/tree/main/examples/hello)
-accepts `>=0.0.1a1,<0.1`. The Host and Runner negotiate RPC protocol v1 separately.
+declares a recommended range with `runtime.sdk_version` in `metadata.yaml`.
+This field never installs a package. A version outside Core's or the plugin's
+recommended range triggers a warning and loading continues. The handshake
+still requires valid version fields and a common RPC protocol version.
 
 The current minimum implementation includes:
 

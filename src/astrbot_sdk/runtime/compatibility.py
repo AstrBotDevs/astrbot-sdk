@@ -1,24 +1,33 @@
 """Version checks shared by both ends of the initialize handshake."""
 
+import logging
+
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
-from ..errors import InvalidRequest, UnsupportedSDKVersion
+from ..errors import InvalidRequest
 
 
-def check_sdk_version(version: object, supported: object) -> str:
-    """Check the Runner's installed SDK package against the Host's range.
+def check_sdk_version(
+    version: object,
+    supported: object,
+    *,
+    source: str = "Host",
+    logger: logging.Logger | None = None,
+) -> str:
+    """Validate version syntax and warn when the Runner is outside a declared range.
 
     Args:
         version: Runner's astrbot-sdk package version.
-        supported: Nonempty PEP 440 range supported by the Host.
+        supported: Nonempty PEP 440 range declared by the Host or plugin.
+        source: Owner of the declared range, for diagnostics.
+        logger: Destination for compatibility warnings.
 
     Returns:
         The normalized package version.
 
     Raises:
         InvalidRequest: Either field is malformed.
-        UnsupportedSDKVersion: The Host does not support this package version.
     """
     if not isinstance(version, str) or len(version) > 128:
         raise InvalidRequest("initialize requires sdk_version")
@@ -35,8 +44,10 @@ def check_sdk_version(version: object, supported: object) -> str:
     if not versions:
         raise InvalidRequest("sdk_versions must not be empty")
     if not versions.contains(installed, prereleases=True):
-        raise UnsupportedSDKVersion(
-            f"Runner uses astrbot-sdk {installed}, Host supports {supported}. "
-            "Install a compatible astrbot-sdk in the Runner or upgrade AstrBot."
+        (logger or logging.getLogger(__name__)).warning(
+            "Runner uses astrbot-sdk %s outside the %s range %s. Continuing startup.",
+            installed,
+            source,
+            versions,
         )
     return str(installed)

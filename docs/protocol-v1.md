@@ -65,7 +65,7 @@ Runner 导入插件前，Host 先发送 `initialize` 请求。
   "method": "initialize",
   "params": {
     "protocol_versions": [1],
-    "sdk_versions": ">=0.0.1a1,<0.1",
+    "sdk_versions": ">=0.0.1a1,<1.0",
     "config": {},
     "capabilities": [
       {"id": "message.receive", "scope": {}}
@@ -74,9 +74,9 @@ Runner 导入插件前，Host 先发送 `initialize` 请求。
 }
 ```
 
-Runner 选择双方支持的 RPC 协议版本，再检查本机安装的 `astrbot-sdk` 版本
-是否满足 Core 声明的 `sdk_versions` 和插件清单中的 `runtime.sdk_version`。
-两项检查都通过后，Runner 才导入插件、注入权限并运行启动回调。
+Runner 选择双方支持的 RPC 协议版本，再将实际安装的 `astrbot-sdk` 版本
+与 Core 的 `sdk_versions` 和插件清单的 `runtime.sdk_version` 分别比较。
+超出任一建议范围时，系统会记录警告，继续尝试加载插件。
 成功响应中的 `sdk_version` 是 Runner 实际使用的包版本。
 
 ```json
@@ -109,16 +109,12 @@ Runner 选择双方支持的 RPC 协议版本，再检查本机安装的 `astrbo
 
 `initialize` 请求必须提供 `protocol_versions` 和非空的 PEP 440 包版本范围
 `sdk_versions`，响应必须提供 `protocol_version` 和 `sdk_version`。
-Host 在首次连接和每次重连时校验响应，通过后才发布注册项。
+握手缺少必填版本字段、格式无效或双方没有共同的 RPC 协议版本时，
+握手以 `INVALID_REQUEST` 失败。Host 在首次连接和每次重连时校验响应。
+使用旧握手格式的 Host 和 Runner 需要一起更新。
 
-| 失败原因 | 错误码 |
-| --- | --- |
-| 握手缺少必填版本字段、字段格式无效或双方没有共同的 RPC 协议版本 | `INVALID_REQUEST` |
-| Runner 的 SDK 包版本不在 Core 的 `sdk_versions` 范围内 | `UNSUPPORTED_SDK_VERSION` |
-| Runner 的 SDK 包版本不满足插件的 `runtime.sdk_version` | `UNSUPPORTED_SDK_PACKAGE` |
-
-升级前请确认目标 SDK 包版本同时满足 Core 和插件的要求。使用旧握手格式的
-Host 和 Runner 需要一起更新。握手成功后仍需单独检查插件授权。
+Core 当前建议使用 `>=0.0.1a1,<1.0`。插件可以根据自身需求声明更窄的范围。
+即使握手成功，也需要单独检查插件授权，并确认插件所用的接口可用。
 
 SDK 通过 `PluginInfo.runtime_kind` 暴露插件运行时类型。为支持两端独立升级，
 v1 的 `plugin.inspect` 和插件加载、卸载钩子仍传输 `runtime_mode`。

@@ -15,9 +15,6 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from packaging.specifiers import SpecifierSet
-from packaging.version import Version
-
 from .._version import __version__
 from ..capabilities import DEFAULT_CAPABILITY_IDS, CapabilityGrant, CapabilitySet
 from ..context import (
@@ -34,7 +31,6 @@ from ..errors import (
     InvalidRequest,
     NotFound,
     PluginImportError,
-    UnsupportedSDKPackage,
 )
 from ..events import MessageEvent
 from ..lifecycle import ConfigChangedEvent, ShutdownEvent
@@ -48,6 +44,7 @@ from ..results import EventResult, MessageResult, Propagation
 from ..services import prepare_outbound_chain
 from ..star import Star
 from ..tools import ToolCallContext
+from .compatibility import check_sdk_version
 from .metadata import PluginMetadata, load_metadata
 
 
@@ -596,13 +593,13 @@ def load_plugin(
 ) -> LoadedPlugin:
     root = Path(plugin_root).resolve()
     metadata = load_metadata(root)
-    if not SpecifierSet(metadata.runtime.sdk_version).contains(
-        Version(__version__),
-        prereleases=True,
-    ):
-        raise UnsupportedSDKPackage(
-            f"astrbot-sdk {__version__} does not satisfy {metadata.runtime.sdk_version}"
-        )
+    logger = logger or logging.getLogger(f"astrbot.plugin.{metadata.name}")
+    check_sdk_version(
+        __version__,
+        metadata.runtime.sdk_version,
+        source=f"{metadata.plugin_id} runtime.sdk_version",
+        logger=logger,
+    )
 
     grants = _filter_grants(
         metadata,
@@ -624,7 +621,7 @@ def load_plugin(
             runtime_kind=runtime_kind,
         ),
         config=config,
-        logger=logger or logging.getLogger(f"astrbot.plugin.{metadata.name}"),
+        logger=logger,
         capabilities=grants,
         data_dir=plugin_data_dir,
         astrbot_version=astrbot_version,

@@ -69,15 +69,16 @@ v2 保留当前字段及语义：
 | --- | --- | --- |
 | `api` | 是 | 第一阶段固定为 `sdk` |
 | `entrypoint` | 是 | `<module>:<Star 子类>`，模块路径相对插件根目录 |
-| `sdk_version` | 是 | 插件兼容的 `astrbot-sdk` PEP 440 版本范围 |
+| `sdk_version` | 是 | 插件建议使用的 `astrbot-sdk` 版本范围，采用 PEP 440 格式 |
 | `language` | 否 | 插件 Runner 的实现语言：`python`（默认）/ `java` / `go` / `rust` |
 
 例如 `main:GreetingPlugin` 表示导入 `main` 模块中的 `GreetingPlugin`。
 
-插件作者在 `runtime.sdk_version` 中填写实际测试过的 SDK 包版本范围，
-例如 `">=0.0.1a1,<0.1"`。Runner 导入插件前会检查已安装的 `astrbot-sdk`
-包版本是否同时满足插件要求和 Core 在[握手时](./protocol-v1.md#初始化)声明的范围。
-该字段不会安装或升级依赖。只有依赖特定 AstrBot 版本时才需要另外写 `astrbot_version`。
+在 `runtime.sdk_version` 中填写插件建议使用的 SDK 包版本范围，例如
+`">=0.0.1a1,<0.1"`。该字段不会安装或升级依赖。实际版本超出插件或
+Core 在[握手时](./protocol-v1.md#初始化)声明的建议范围时，系统会记录警告，
+继续尝试加载。缺少该字段或格式无效时，清单校验仍会失败。
+只有依赖特定 AstrBot 版本时才需要另外写 `astrbot_version`。
 
 `language` 已进入契约以便后续多语言 SDK 横向扩展；当前仅 `python`
 有 Runner 实现，声明其他语言的插件在启动时被 Host 以明确错误拒绝，
@@ -88,6 +89,27 @@ v2 保留当前字段及语义：
 - SDK 插件由独立 Runner 执行。
 - stdio 或 WebSocket 由 Host 按部署方式选择。
 - 同一插件代码不能依赖具体 transport。
+
+### 选择 SDK 包版本
+
+本地 Runner 默认使用 Core 环境中的 `astrbot-sdk`。如果插件依赖特定版本，
+请在插件根目录的 `pyproject.toml` 中将它加入 `[project]` 的 `dependencies` 列表。
+例如，包源提供 `0.0.1a1` 时，可以这样固定版本。
+
+```toml
+[project]
+name = "astrbot-plugin-greeting"
+version = "1.0.0"
+dependencies = ["astrbot-sdk==0.0.1a1"]
+```
+
+也可以在 `requirements.txt` 中单独写一行 `astrbot-sdk==0.0.1a1`。
+Core 优先读取非空的静态 `project.dependencies` 列表。列表缺失或为空时，
+才读取 `requirements.txt`。两份依赖不会合并，动态声明的依赖会被拒绝。
+Core 将依赖装入插件虚拟环境，Runner 优先加载该环境中的包。
+如果包源无法提供指定版本，依赖安装会失败。
+
+外部 WebSocket Runner 由部署方在运行它的 Python 环境中安装所需的 SDK。
 
 ## `capabilities`
 

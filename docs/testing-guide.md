@@ -86,16 +86,18 @@ schema_version: 2
 runtime:
   api: sdk
   entrypoint: main:HelloPlugin
-  sdk_version: ">=0.0.1a1,<0.1"
+  sdk_version: ">=0.0.1a1,<1.0"
 ```
 
 ## 6. 插件依赖隔离（per-plugin venv）
 
-隔离模式下的插件可以声明自己的依赖，与 Core 环境隔离：
+本地 Runner 默认使用 Core 环境中的 SDK。`runtime.sdk_version` 只声明建议范围。
+如需[固定 SDK 包版本](./metadata-v2.md#选择-sdk-包版本)，请在插件的依赖文件中声明，
+并确保包源可提供该版本。
 
-- 插件目录放 `requirements.txt` 或 `pyproject.toml`
-- 首次加载时 Core 在 `data/plugin_venvs/<插件目录名>` 创建虚拟环境并安装依赖（指纹不变则跳过）
-- 需要代理/镜像源时，设置 `UV_INDEX_URL` / `PIP_INDEX_URL` 环境变量后重启 Core
+Core 为有依赖的插件在 `data/plugin_venvs/<插件目录名>/<指纹>` 下准备虚拟环境。
+依赖指纹不变时会复用已有环境。需要镜像源时，设置 `UV_INDEX_URL` 或
+`PIP_INDEX_URL` 环境变量后重启 Core。
 
 ## 7. 外部 Runner（可选：插件跑在另一台机器）
 
@@ -127,8 +129,8 @@ runtime:
 
 | 现象 | 排查 |
 |---|---|
-| `UNSUPPORTED_SDK_VERSION` | 检查 Runner 安装的 `astrbot-sdk` 是否在 Core 支持的版本范围内 |
-| `UNSUPPORTED_SDK_PACKAGE` | 检查同一个包版本是否满足插件 `metadata.yaml` 中的 `runtime.sdk_version` |
+| SDK 包版本警告 | 系统会继续尝试加载。对照插件详情中的 Runner 实际版本、Core 建议范围和插件的 `runtime.sdk_version` 检查兼容性 |
+| 握手版本校验失败 | 检查[必填版本字段](./protocol-v1.md#版本兼容性)及格式，并确认双方支持同一 RPC 协议版本 |
 | `initialize plugin metadata is invalid` | 检查 Runner 返回的插件 ID、名称、版本和清单格式版本 |
 | 插件加载后未出现在列表 | 看 Core 日志 `Failed to load SDK plugin ...`，把 traceback 贴出来 |
 | 依赖装不上 / 建 venv 失败 | 检查网络与 `UV_INDEX_URL`；检查 `data/plugin_venvs/<插件目录名>` 后重载 |

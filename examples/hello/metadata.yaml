@@ -9,6 +9,6 @@ version: 1.0.0
 runtime:
   api: sdk
   entrypoint: main:HelloPlugin
-  sdk_version: ">=0.0.1a1,<0.1"
+  sdk_version: ">=0.0.1a1,<1.0"
 
 capabilities: {}

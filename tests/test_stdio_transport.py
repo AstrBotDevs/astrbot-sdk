@@ -9,7 +9,7 @@ import yaml
 
 from astrbot_sdk import __version__
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-from astrbot_sdk.errors import InvalidRequest, RemotePluginError, UnsupportedSDKVersion
+from astrbot_sdk.errors import InvalidRequest, RemotePluginError
 from astrbot_sdk.events import (
     UMO,
     IncomingMessage,
@@ -111,21 +111,30 @@ class TestPlugin(Star):
 
 
 @pytest.mark.asyncio
-async def test_incompatible_host_rejected_before_plugin_import(tmp_path: Path) -> None:
+async def test_sdk_range_mismatches_warn_and_allow_startup(
+    tmp_path: Path, caplog
+) -> None:
     root = tmp_path / "incompatible"
-    marker = tmp_path / "imported"
-    write_plugin(root, f"from pathlib import Path\nPath({str(marker)!r}).touch()")
+    write_plugin(root, "from astrbot_sdk import Star\nclass TestPlugin(Star): pass")
+    manifest = root / "metadata.yaml"
+    metadata = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    metadata["runtime"]["sdk_version"] = f"!={__version__}"
+    manifest.write_text(yaml.safe_dump(metadata), encoding="utf-8")
     client = StdioPluginClient(root)
     client.sdk_versions = f"!={__version__}"
-    with pytest.raises(RemotePluginError, match="Runner uses astrbot-sdk") as exc:
-        await client.start()
-    assert exc.value.code == "UNSUPPORTED_SDK_VERSION"
-    assert not marker.exists()
+    try:
+        handshake = await client.start()
+        assert handshake.sdk_version == __version__
+        assert "Host range" in caplog.text
+        assert "runtime.sdk_version" in caplog.text
+        await client.ping()
+    finally:
+        await client.close()
 
 
-def test_host_requires_a_compatible_runner_package() -> None:
+def test_host_requires_valid_version_fields_and_a_supported_protocol() -> None:
     client = StdioPluginClient(None)
-    client.sdk_versions = ">=0.0.1a1,<0.1"
+    client.sdk_versions = ">=0.0.1a1,<1.0"
     response = {
         "protocol_version": 1,
         "plugin": {"id": "a/b", "name": "b", "version": "2", "schema_version": 2},
@@ -136,8 +145,10 @@ def test_host_requires_a_compatible_runner_package() -> None:
         client._parse_handshake(response)
     with pytest.raises(InvalidRequest, match="sdk_version"):
         client._parse_handshake(dict(response, sdk_version="invalid"))
-    with pytest.raises(UnsupportedSDKVersion):
-        client._parse_handshake(dict(response, sdk_version="0.1"))
+    with pytest.raises(InvalidRequest, match="unsupported protocol"):
+        client._parse_handshake(
+            dict(response, sdk_version=__version__, protocol_version=2)
+        )
     current = client._parse_handshake(dict(response, sdk_version="0.0.1a1"))
     updated = client._parse_handshake(dict(response, sdk_version="0.0.1a2"))
     assert updated.sdk_version == "0.0.1a2"
