@@ -203,6 +203,40 @@ class TestPlugin(Star):
 
 
 @pytest.mark.asyncio
+async def test_cancel_while_waiting_for_ack_closes_in_handler_task(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "cancel"
+    marker = tmp_path / "closed"
+    write_plugin(
+        root,
+        """
+import asyncio
+from pathlib import Path
+from astrbot_sdk import Star, on
+
+class TestPlugin(Star):
+    @on.command("wait")
+    async def wait(self, event):
+        owner = asyncio.current_task()
+        try:
+            yield event.plain_result("first")
+        finally:
+            Path(self.config["marker"]).write_text(str(owner is asyncio.current_task()))
+""",
+    )
+    client = StdioPluginClient(root)
+    try:
+        await client.start(config={"marker": str(marker)})
+        stream = client.invoke("wait", make_event())
+        await anext(stream)
+        await stream.aclose()
+    finally:
+        await client.close()
+    assert marker.read_text() == "True"
+
+
+@pytest.mark.asyncio
 async def test_stdio_command_event_injection_matches_schema(tmp_path: Path) -> None:
     plugin_root = tmp_path / "command_args"
     write_plugin(

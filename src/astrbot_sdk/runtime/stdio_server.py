@@ -626,28 +626,32 @@ class StdioPluginServer:
                 str(key): decode_value(value) for key, value in raw_kwargs.items()
             }
             sequence = 0
-            async for result in self.loaded_plugin.invoke(
-                handler_id,
-                *args,
-                **kwargs,
-            ):
-                sequence += 1
-                stopped = result is not None and result.propagation is Propagation.STOP
-                await self._send(
-                    YieldFrame(
-                        id=frame.id,
-                        sequence=sequence,
-                        result=encode_result(result),
-                        event_extra=event._extra_writes if stopped and event else None,
+            # The loader must reset its ContextVar tokens in this task even
+            # when the consumer stops or cancels while waiting for an ACK.
+            stream = self.loaded_plugin.invoke(handler_id, *args, **kwargs)
+            async with contextlib.aclosing(stream):
+                async for result in stream:
+                    sequence += 1
+                    stopped = (
+                        result is not None and result.propagation is Propagation.STOP
                     )
-                )
-                if stopped:
-                    return  # A stop yield is terminal and needs no acknowledgement.
-                acknowledged_sequence = await acknowledgements.get()
-                if acknowledged_sequence != sequence:
-                    raise InvalidRequest(
-                        "yield acknowledgement sequence does not match"
+                    await self._send(
+                        YieldFrame(
+                            id=frame.id,
+                            sequence=sequence,
+                            result=encode_result(result),
+                            event_extra=event._extra_writes
+                            if stopped and event
+                            else None,
+                        )
                     )
+                    if stopped:
+                        return  # A stop yield is terminal and needs no acknowledgement.
+                    acknowledged_sequence = await acknowledgements.get()
+                    if acknowledged_sequence != sequence:
+                        raise InvalidRequest(
+                            "yield acknowledgement sequence does not match"
+                        )
             await self._send(
                 ResponseFrame(
                     id=frame.id,
