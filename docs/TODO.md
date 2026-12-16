@@ -10,17 +10,9 @@
   （PYTHONPATH 会污染插件 venv 解析）；LLM key、DB 凭证等 core
   secret 全部隔离。显式项（`ASTRBOT_SDK_DATA_DIR`）经 `_extra_env` 覆盖层传入；venv 安装
   子进程复用同一张白名单。
-- [x] **per-plugin 依赖环境（venv）**：`sdk_bridge/venv.py` 已实现。
-  插件在 pyproject.toml（`[project.dependencies]`，优先）或
-  requirements.txt 声明依赖；bridge 启动时创建
-  `data/plugin_venvs/{root_dir_name}`（`--system-site-packages` +
-  `site.addsitedir` .pth 链接 core venv 的 site-packages，editable
-  安装的 astrbot_sdk 亦可见），经 `python -m uv pip`（core 已依赖 uv
-  wheel，用户机无需预装 uv；缺失时回退 tomllib + pip）安装，
-  内容指纹（声明 + Python 版本）命中标记则跳过重装。无依赖声明的
-  插件继续使用 core 解释器，零成本。dynamic dependencies 响报。
-  后续：dashboard 安装流接入（装插件时即建 venv 并展示安装日志）、
-  插件卸载时清理 venv 目录。
+- [x] **每个本地 SDK 插件使用独立虚拟环境**。`sdk_bridge/venv.py` 为每个插件
+  安装 SDK 和[插件依赖](./metadata-v2.md#选择-sdk-包版本)，不继承 Core 的
+  `site-packages`。无依赖文件的插件也使用独立环境。依赖指纹不变时复用已有环境。
 - [x] **Runner supervisor**（已完成）：`sdk_bridge/supervisor.py` 的
   `RunnerSupervisor` 接管 client 生命周期——意外退出按 1s→30s 指数
   退避重启（60s 稳定后计数清零），60s 窗口 5 次崩溃打开熔断

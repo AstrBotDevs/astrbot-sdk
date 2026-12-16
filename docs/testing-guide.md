@@ -29,8 +29,8 @@ Core 通过 **SDK Bridge** 把插件放到独立的 **Runner 子进程**里运�
 - uv（`curl -LsSf https://astral.sh/uv/install.sh | sh`，或 `pip install uv`）
 - 可选：Node.js 18+ 与 pnpm（需要开发 WebUI 时）
 
-> 插件虚拟环境的依赖安装由 Core venv 里的 `uv` Python 包完成（`uv sync` 会自动带上），
-> 失败时回退 stdlib pip。不强制要求系统 PATH 上有 uv 二进制。
+> Core 使用自身环境中的 `uv` 安装插件依赖。`uv` 模块不可用时，Core 会用自身的
+> `pip` 将依赖安装到插件的虚拟环境中。系统 PATH 中无需额外安装 uv。
 
 ## 4. 搭建步骤
 
@@ -90,13 +90,14 @@ runtime:
 
 ## 6. 插件依赖隔离（per-plugin venv）
 
-本地 Runner 默认使用 Core 环境中的 SDK。
-如需[固定 SDK 包版本](./metadata-v2.md#选择-sdk-包版本)，请在插件的依赖文件中声明，
-并确保包源可提供该版本。
+Core 为每个本地 SDK 插件在 `data/plugin_venvs/<插件目录名>/<指纹>` 下准备独立虚拟环境。
+即使是没有依赖文件的 Hello 示例，也会在自己的环境中安装与 Core 同版本的 SDK。
+如需[指定 SDK 包版本](./metadata-v2.md#选择-sdk-包版本)，请在插件的依赖文件中声明。
 
-Core 为有依赖的插件在 `data/plugin_venvs/<插件目录名>/<指纹>` 下准备虚拟环境。
-依赖指纹不变时会复用已有环境。需要镜像源时，设置 `UV_INDEX_URL` 或
-`PIP_INDEX_URL` 环境变量后重启 Core。
+插件环境不继承 Core 的 `site-packages`。如果旧版插件曾直接导入 Core 环境中的第三方包，
+请先将这些包补到插件的依赖文件中，再重载插件。
+首次安装时需要从可用包源获取缓存中缺少的依赖。需要镜像源时，设置 `UV_INDEX_URL` 或
+`PIP_INDEX_URL` 环境变量后重启 Core。依赖指纹不变时会复用已有环境。
 
 ## 7. 外部 Runner（可选：插件跑在另一台机器）
 
@@ -152,5 +153,6 @@ Core 为有依赖的插件在 `data/plugin_venvs/<插件目录名>/<指纹>` 下
 - [ ] 插件禁用 → 重启 → 仍是禁用
 - [ ] 插件卡片显示 icon / 描述 / tool 列表 / 配置页
 - [ ] 有 views 的插件（如 meme_manager）：页面能打开、资源加载正常
-- [ ] 插件带 `requirements.txt`：自动建 venv，依赖生效
+- [ ] 未声明依赖的 Hello 插件拥有自己的虚拟环境，Runner 上报的 SDK 版本与 Core 一致
+- [ ] 仅在 Core 环境中安装的第三方包无法直接导入，插件声明依赖并重载后可用
 - [ ] 隔离插件崩溃（如手动制造异常）：Core 与其他插件不受影响

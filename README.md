@@ -3,13 +3,17 @@
 This package contains the public API and transport-independent runtime used by
 AstrBot SDK plugins.
 
-This alpha requires Python 3.12+. Local Runners use Core's `astrbot-sdk` by
-default, as in the [Hello plugin](https://github.com/AstrBotDevs/astrbot-sdk/tree/main/examples/hello).
-To pin a version available from your package index, add a dependency such as
-`astrbot-sdk==0.0.1a1` to the `dependencies` list under `[project]` in the
-plugin's `pyproject.toml`.
-Core reads `requirements.txt` only if that list is absent or empty.
-External Runner operators manage their own environment.
+This alpha requires Python 3.12+. Core creates a separate virtual environment
+for every local SDK plugin, including the [Hello plugin](https://github.com/AstrBotDevs/astrbot-sdk/tree/main/examples/hello).
+By default, Core installs its own version of `astrbot-sdk` in each environment.
+Each environment has its own packages and does not inherit Core's site-packages.
+
+Declare the third-party packages your plugin imports in the `dependencies`
+list under `[project]` in `pyproject.toml`. Core reads `requirements.txt`
+only if that list is absent or empty. To select a specific SDK version,
+include a requirement such as `astrbot-sdk==0.0.1a1`. The first installation
+needs access to any packages missing from the local cache. External Runner
+operators manage their own environments.
 
 During the handshake, the Runner reports the SDK version it loaded. If the
 version falls outside Core's supported range, Core logs a warning and continues

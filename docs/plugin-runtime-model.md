@@ -24,6 +24,7 @@ SDK 用类型化接口发送 capability 请求。Host 将授权绑定到 Runner 
 | 环节 | 进程内插件 | SDK 插件 |
 | --- | --- | --- |
 | Core 和 SDK 的 `runtime_kind` | `PluginRuntimeKind.IN_PROCESS`（`"in_process"`） | `PluginRuntimeKind.SDK`（`"sdk"`） |
+| Python 环境 | 与 Core 共用 | 每个本地插件使用[独立虚拟环境](./metadata-v2.md#选择-sdk-包版本)，外部 Runner 由部署方管理 |
 | 注册指令 | Core 读取 Python 方法签名 | Runner 在握手中声明路径、参数、默认值和过滤条件 |
 | 匹配消息 | Core 检查过滤条件并转换指令参数 | 同一套 Core 过滤器和参数转换逻辑，匹配后才发 RPC |
 | 执行处理器 | Core 调用插件方法 | Bridge 发送事件快照，Runner 执行方法并返回结果 |
