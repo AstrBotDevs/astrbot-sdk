@@ -9,6 +9,7 @@ from .metadata import (
     parse_metadata,
     read_metadata,
 )
+from .server import PluginServer
 from .stdio_client import StdioPluginClient
 from .stdio_runner import StdioRunner
 from .stdio_server import StdioPluginServer, serve_stdio_plugin
@@ -32,6 +33,7 @@ __all__ = [
     "PluginClient",
     "PluginHandshake",
     "PluginMetadata",
+    "PluginServer",
     "RuntimeMetadata",
     "StdioPluginClient",
     "StdioPluginServer",

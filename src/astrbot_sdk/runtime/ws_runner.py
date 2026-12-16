@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..protocol import MAX_FRAME_BYTES
-from .stdio_server import StdioPluginServer
+from .server import PluginServer
 from .transport import WebSocketTransport
 
 # Environment variable carrying the per-plugin bearer token. Kept out of
@@ -46,7 +46,7 @@ async def serve_ws_plugin(
         # operator can still route explicitly via the URL.
         proxy=None,
     ) as connection:
-        server = StdioPluginServer(
+        server = PluginServer(
             plugin_root,
             transport=WebSocketTransport(connection),
         )

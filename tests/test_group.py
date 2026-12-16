@@ -27,7 +27,10 @@ class TestPlugin(Star):
 """
 
 
-async def test_single_runner_uses_the_same_channel_contract(tmp_path: Path) -> None:
+@pytest.mark.parametrize("before_handshake", [False, True])
+async def test_single_runner_uses_the_same_channel_contract(
+    tmp_path: Path, before_handshake: bool
+) -> None:
     root = tmp_path / "solo"
     write_plugin(root, PLUGIN)
     worker = await StdioRunner.spawn(
@@ -37,7 +40,12 @@ async def test_single_runner_uses_the_same_channel_contract(tmp_path: Path) -> N
         peer = worker.client(
             root, capability_handler=None, logger=LOGGER, start_timeout=10
         )
-        assert type(peer) is PluginClient
+        assert isinstance(peer, PluginClient)
+        if before_handshake:
+            worker.kill_process()
+            assert await asyncio.wait_for(worker.wait_exited(), timeout=5) != 0
+            await peer.close()
+            return
         await peer.start()
         assert await peer.ping()
         with pytest.raises(ValueError):

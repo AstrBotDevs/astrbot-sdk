@@ -274,8 +274,20 @@ class StdioRunner:
         if self._process.returncode is None:
             if self._reader is not None:
                 await asyncio.wait((self._reader,))
-            elif not self._closing and not self._available:
-                await self._link.wait_closed()
+            elif not self._closing and not self._link.closed:
+                # Before the first handshake there may be no channel reader to
+                # signal EOF. After initialization a descendant may keep stderr
+                # open. Either the process wait or protocol EOF can finish first.
+                exited = asyncio.create_task(self._process.wait())
+                eof = asyncio.create_task(self._link.wait_closed())
+                try:
+                    await asyncio.wait(
+                        (exited, eof), return_when=asyncio.FIRST_COMPLETED
+                    )
+                finally:
+                    exited.cancel()
+                    eof.cancel()
+                    await asyncio.gather(exited, eof, return_exceptions=True)
         while self._process.returncode is None:
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(0.1):

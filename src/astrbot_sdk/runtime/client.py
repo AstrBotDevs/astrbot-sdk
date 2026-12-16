@@ -5,7 +5,7 @@ import contextlib
 import inspect
 import logging
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
@@ -235,7 +235,7 @@ class PluginClient:
         handler_id: str,
         *args: Any,
         **kwargs: Any,
-    ) -> AsyncIterator[EventResult | None]:
+    ) -> AsyncGenerator[EventResult | None, None]:
         """Invoke a remote handler while preserving yield acknowledgements.
 
         Args:
@@ -321,7 +321,7 @@ class PluginClient:
     async def invoke_web(
         self,
         request: Any,
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncGenerator[dict[str, Any], None]:
         """Invoke one remote web route and stream the response.
 
         Yields the response info first (``{"info": WebResponseInfo}``),
@@ -339,7 +339,7 @@ class PluginClient:
     async def _invoke_stream(
         self,
         params: Mapping[str, Any],
-    ) -> AsyncIterator[Any]:
+    ) -> AsyncGenerator[Any, None]:
         """Run one streaming invocation and yield decoded items."""
         if not self.is_running:
             raise HostUnavailable("plugin Runner is not running")
@@ -389,7 +389,7 @@ class PluginClient:
         operation: str,
         page: str | None = None,
         path: str | None = None,
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncGenerator[dict[str, Any], None]:
         """Fetch the views manifest or stream one view file's content."""
         params: dict[str, Any] = {"operation": operation}
         if page is not None:
@@ -462,7 +462,8 @@ class PluginClient:
 
     async def invoke_service(self, **params: Any) -> Any:
         """Invoke a declared method or notify an attached component."""
-        return decode_value(await self._request("invoke_service", encode_value(params)))
+        encoded = {key: encode_value(value) for key, value in params.items()}
+        return decode_value(await self._request("invoke_service", encoded))
 
     async def ping(self) -> Any:
         """Probe Runner liveness; returns its protocol version payload."""
@@ -678,7 +679,8 @@ class PluginClient:
             return None
         finally:
             self._capability_stream_acks.pop(request_id, None)
-            await stream.aclose()
+            if close := getattr(stream, "aclose", None):
+                await close()
 
     def _parse_handshake(self, result: Any) -> PluginHandshake:
         """Validate an initialize response.

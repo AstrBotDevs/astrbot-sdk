@@ -8,9 +8,9 @@ import sys
 from pathlib import Path
 
 from ..protocol import MAX_FRAME_BYTES
+from .server import PluginServer
 from .stdio_runner import _READY, _Channel, _route
 from .stdio_runner import StdioRunner as StdioRunnerGroup
-from .stdio_server import StdioPluginServer
 from .transport import StdioTransport
 
 __all__ = ["StdioRunnerGroup"]
@@ -19,7 +19,7 @@ __all__ = ["StdioRunnerGroup"]
 async def _serve_member(root: Path, channel: _Channel) -> None:
     """Release the router even if a server exits before its slot receives EOF."""
     try:
-        await StdioPluginServer(root, transport=channel).serve()
+        await PluginServer(root, transport=channel).serve()
     finally:
         channel.finish()
 

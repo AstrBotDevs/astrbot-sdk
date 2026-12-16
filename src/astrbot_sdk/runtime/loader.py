@@ -8,7 +8,7 @@ import inspect
 import logging
 import os
 import sys
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -204,7 +204,7 @@ class LoadedPlugin:
         except KeyError as exc:
             raise NotFound(f"handler not found: {handler_id}") from exc
 
-    async def invoke_web(self, request: Any) -> AsyncIterator[dict]:
+    async def invoke_web(self, request: Any) -> AsyncGenerator[dict, None]:
         """Invoke one web route handler and stream the response.
 
         Yields the response info first, then body chunks, for the Host to
@@ -239,7 +239,7 @@ class LoadedPlugin:
         operation: str,
         page: str | None = None,
         path: str | None = None,
-    ) -> AsyncIterator[dict]:
+    ) -> AsyncGenerator[dict, None]:
         """Serve view manifest or stream one view file's content."""
         from ..views import load_i18n, read_view_file, scan_views
 
@@ -516,7 +516,7 @@ class LoadedPlugin:
         handler_id: str,
         *args: Any,
         **kwargs: Any,
-    ) -> AsyncIterator[EventResult | None]:
+    ) -> AsyncGenerator[EventResult | None, None]:
         registration = self.get_handler(handler_id)
         if registration.spec.kind.value.startswith("lifecycle."):
             raise InvalidPluginDefinition(
