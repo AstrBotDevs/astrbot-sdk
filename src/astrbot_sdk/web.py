@@ -14,7 +14,6 @@ importing starlette itself.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import json as json_module
 import mimetypes
@@ -25,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import InvalidPluginDefinition
+from .file_transfer import FileChunks
 from .protocol_registry import register_protocol_dataclass
 
 _WEB_CAPABILITY = "web.route"
@@ -50,6 +50,7 @@ class WebRequestInfo:
     body_token: str | None
     username: str | None
     client_host: str | None = None
+    file_ticket: str | None = None
 
 
 @register_protocol_dataclass
@@ -218,6 +219,8 @@ class WebResponse:
     def _normalize(self) -> tuple[WebResponseInfo, AsyncIterator[bytes]]:
         """Convert to the wire shape: response info plus a chunk stream."""
         info = WebResponseInfo(status=self.status, headers=self.headers)
+        if isinstance(self._stream, FileChunks):
+            return info, self._stream
         if self._stream is not None:
             stream = self._stream
 
@@ -283,19 +286,11 @@ def file_response(
             f'attachment; filename="{filename}"',
         )
 
-    async def chunks() -> AsyncIterator[bytes]:
-        file = await asyncio.to_thread(file_path.open, "rb")
-        try:
-            while chunk := await asyncio.to_thread(file.read, 512 * 1024):
-                yield chunk
-        finally:
-            await asyncio.to_thread(file.close)
-
     return WebResponse(
         status=200,
         headers=response_headers,
         content_type=media_type,
-        _stream=chunks(),
+        _stream=FileChunks(file_path),
     )
 
 
@@ -346,7 +341,7 @@ async def _normalize_starlette_like(
 
     path = getattr(result, "path", None)
     if path is not None:
-        return file_response(path)._normalize()
+        return info, FileChunks(Path(path))
 
     body_iterator = getattr(result, "body_iterator", None)
     if body_iterator is not None:
@@ -389,11 +384,7 @@ async def normalize_web_result(
             headers=headers or normalized.headers,
         )
 
-        async def replay() -> AsyncIterator[bytes]:
-            async for chunk in chunks:
-                yield chunk
-
-        return info, replay()
+        return info, chunks
     if inspect.isasyncgen(result) or (
         inspect.isgenerator(result) or hasattr(result, "__aiter__")
     ):

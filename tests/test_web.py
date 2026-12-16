@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -230,7 +231,10 @@ async def test_web_helpers_and_starlette(tmp_path: Path) -> None:
     client = StdioPluginClient(
         plugin_root,
         python_executable=Path(sys.executable),
-        env={"ASTRBOT_SDK_DATA_DIR": str(data_dir)},
+        env={
+            "ASTRBOT_SDK_DATA_DIR": str(data_dir),
+            "ASTRBOT_SDK_TRANSFER_DIR": str(tmp_path),
+        },
     )
     try:
         await client.start()
@@ -264,6 +268,12 @@ async def test_web_helpers_and_starlette(tmp_path: Path) -> None:
         info, body = await call("/api/helpers/file")
         assert body == b"file body"
         assert info.headers["content-type"].startswith("text/plain")
+
+        ticket = tmp_path / ("a" * 32 + ".part")
+        request = replace(make_request("/api/helpers/file"), file_ticket=ticket.name)
+        frames = [frame async for frame in client.invoke_web(request)]
+        assert frames == [{"info": info, "local_file": True}]
+        assert ticket.read_bytes() == b"file body"
 
         info, body = await call("/api/helpers/starlette")
         assert info.status == 202

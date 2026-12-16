@@ -1,10 +1,9 @@
 """Plugin views: static page assets served to the Host over the pipeline.
 
 The dashboard discovers and reads view files (views/ or pages/ directory
-inside the plugin) through the Runner instead of touching the plugin
-directory directly, so the serving path works identically for local and
-future remote runners. manifest lists pages and files; read streams one
-file's content with traversal protection.
+inside the plugin). The manifest lists pages and files. Hosts with local
+access can serve declared files directly. Remote reads stream one file at
+a time with traversal protection.
 """
 
 from __future__ import annotations
@@ -16,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import InvalidRequest, NotFound
+from .file_transfer import FileChunks
 
 # Directory names holding plugin views, in preference order (mirrors the
 # dashboard's PluginPageService).
@@ -119,8 +119,6 @@ async def read_view_file(
     path: str,
 ) -> tuple[dict[str, Any], AsyncIterator[bytes]]:
     """Read one view file as (info, chunk stream)."""
-    import asyncio
-
     target = _resolve_view_file(plugin_root, page, path)
     info = {
         "content_type": mimetypes.guess_type(target.name)[0]
@@ -128,12 +126,4 @@ async def read_view_file(
         "size": target.stat().st_size,
     }
 
-    async def chunks() -> AsyncIterator[bytes]:
-        file = await asyncio.to_thread(target.open, "rb")
-        try:
-            while chunk := await asyncio.to_thread(file.read, 512 * 1024):
-                yield chunk
-        finally:
-            await asyncio.to_thread(file.close)
-
-    return info, chunks()
+    return info, FileChunks(target)

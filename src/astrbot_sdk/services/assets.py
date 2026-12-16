@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import math
+import re
 import tempfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING, Literal
 
 from ..assets import AssetRef
 from ..errors import InvalidRequest
+from ..file_transfer import FileChunks, FileTicket, transfer_directory
 from ..message_components import (
     MediaSegment,
     Node,
@@ -26,6 +28,8 @@ _ASSETS_CAPABILITY = "assets.transfer"
 # Chunks stay small so every protocol frame remains bounded and other RPC
 # traffic on the same connection is not starved.
 _CHUNK_BYTES = 256 * 1024
+# Small uploads cost less inline than an extra RPC and two filesystem copies.
+_LOCAL_FILE_THRESHOLD = 128 * 1024
 
 
 class AssetService:
@@ -50,8 +54,8 @@ class AssetService:
     ) -> AssetRef:
         """Upload a local blob into the Host asset store.
 
-        Small payloads use one inline call; larger payloads are split into
-        bounded chunks transparently.
+        A local Host can offer a staging file. Other transfers use inline
+        data or bounded RPC chunks.
 
         Args:
             source: Local file or in-memory bytes.
@@ -82,19 +86,26 @@ class AssetService:
         elif lifetime != "persistent":
             raise InvalidRequest("unknown asset lifetime")
 
+        directory = transfer_directory()
         if isinstance(source, Path):
-            data = await asyncio.to_thread(source.read_bytes)
+            size = (await asyncio.to_thread(source.stat)).st_size
             filename = filename or source.name
         else:
-            data = bytes(source)
+            source = bytes(source)
+            size = len(source)
 
-        metadata = {
+        metadata: dict[str, object] = {
             "filename": filename,
             "media_type": media_type,
-            "size": len(data),
+            "size": size,
             **scope,
         }
-        if len(data) <= _CHUNK_BYTES:
+        if size < _LOCAL_FILE_THRESHOLD or (directory is None and size <= _CHUNK_BYTES):
+            data = (
+                await asyncio.to_thread(source.read_bytes)
+                if isinstance(source, Path)
+                else source
+            )
             result = await self._ctx._invoke_capability(
                 _ASSETS_CAPABILITY,
                 "upload_scoped" if scope else "upload",
@@ -102,6 +113,8 @@ class AssetService:
             )
             return result["asset"]
 
+        if directory is not None:
+            metadata["local_file"] = True
         begin = await self._ctx._invoke_capability(
             _ASSETS_CAPABILITY,
             "upload_begin_scoped" if scope else "upload_begin",
@@ -109,17 +122,22 @@ class AssetService:
         )
         upload_id = str(begin["upload_id"])
         try:
-            for seq in range(math.ceil(len(data) / _CHUNK_BYTES)):
-                chunk = data[seq * _CHUNK_BYTES : (seq + 1) * _CHUNK_BYTES]
-                await self._ctx._invoke_capability(
-                    _ASSETS_CAPABILITY,
-                    "upload_chunk",
-                    {
-                        "upload_id": upload_id,
-                        "seq": seq,
-                        "data": base64.b64encode(chunk).decode("ascii"),
-                    },
-                )
+            ticket = begin.get("file_ticket")
+            if directory is not None and ticket is not None:
+                await FileTicket(directory, ticket).write(source, size)
+            else:
+                seq = 0
+                async for chunk in FileChunks(source, _CHUNK_BYTES):
+                    await self._ctx._invoke_capability(
+                        _ASSETS_CAPABILITY,
+                        "upload_chunk",
+                        {
+                            "upload_id": upload_id,
+                            "seq": seq,
+                            "data": base64.b64encode(chunk).decode("ascii"),
+                        },
+                    )
+                    seq += 1
             commit = await self._ctx._invoke_capability(
                 _ASSETS_CAPABILITY,
                 "upload_commit",
@@ -188,22 +206,29 @@ class AssetService:
         Raises:
             InvalidRequest: The Host returned malformed or incomplete data.
         """
-        stat = await self._ctx._invoke_capability(
-            _ASSETS_CAPABILITY,
-            "stat",
-            {"asset_id": asset.id},
-        )
+        directory = transfer_directory()
+        params: dict[str, object] = {"asset_id": asset.id}
+        if directory is not None:
+            params["local_file"] = True
+        stat = await self._ctx._invoke_capability(_ASSETS_CAPABILITY, "stat", params)
         size = int(stat.get("size", 0))
         filename = stat.get("filename") or asset.filename or "asset"
+        # Host-provided metadata must never escape the Runner's temp directory.
+        suffix = re.sub(r"[^\w.-]", "_", str(filename))[-64:]
         offset = 0
         handle = tempfile.NamedTemporaryFile(
             mode="wb",
-            prefix=f"{asset.id}_",
-            suffix=f"_{filename}",
+            prefix="asset_",
+            suffix=f"_{suffix}",
             delete=False,
         )
         target = Path(handle.name)
         try:
+            ticket = stat.get("file_ticket")
+            if directory is not None and ticket is not None:
+                handle.close()
+                await FileTicket(directory, ticket).claim(target, size)
+                return target
             with handle:
                 while offset < size:
                     length = min(_CHUNK_BYTES, size - offset)

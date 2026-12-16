@@ -130,13 +130,20 @@ async def test_upload_inline_for_small_payload() -> None:
     ("lifetime", "begin"),
     [("persistent", "upload_begin"), (timedelta(seconds=1.5), "upload_begin_scoped")],
 )
-async def test_upload_chunked_for_large_payload(lifetime, begin) -> None:
+async def test_upload_chunked_for_large_payload(
+    lifetime, begin, tmp_path, monkeypatch
+) -> None:
+    # A Host can decline local handoff without interrupting a chunked upload.
+    if lifetime == "persistent":
+        monkeypatch.setenv("ASTRBOT_SDK_TRANSFER_DIR", str(tmp_path))
     ops: list[str] = []
     received = bytearray()
 
     async def invoker(capability: str, operation: str, payload: dict[str, Any]):
         ops.append(operation)
         if operation == begin:
+            if lifetime == "persistent":
+                assert payload["local_file"]
             if lifetime != "persistent":
                 assert payload["ttl_seconds"] == 1.5
             return {"upload_id": "up_1"}
@@ -159,6 +166,70 @@ async def test_upload_chunked_for_large_payload(lifetime, begin) -> None:
         "upload_commit",
     ]
     assert bytes(received) == data
+
+
+@pytest.mark.asyncio
+async def test_local_file_tickets_preserve_source_and_transfer_download_ownership(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("ASTRBOT_SDK_TRANSFER_DIR", str(tmp_path))
+    source = tmp_path / "source.png"
+    data = b"png" * 65536
+    source.write_bytes(data)
+    upload = tmp_path / ("a" * 32 + ".part")
+    download = tmp_path / ("b" * 32 + ".part")
+    ref = AssetRef("ast_1", filename=source.name)
+
+    async def host(_grant, operation, payload):
+        if operation == "upload_begin_scoped":
+            assert payload["local_file"] and payload["ttl_seconds"] == 3600
+            return {"upload_id": "up_1", "file_ticket": upload.name}
+        if operation == "upload_commit":
+            assert upload.read_bytes() == data
+            return {"asset": ref}
+        if operation == "stat":
+            assert payload["local_file"]
+            download.write_bytes(upload.read_bytes())
+            return {"size": len(data), "file_ticket": download.name}
+        raise AssertionError(operation)
+
+    assets = make_assets(invoker=host)
+    result = await assets.upload(source, lifetime="temporary")
+    path = await assets.download(result)
+    try:
+        assert not download.exists()
+        assert path.suffix == ".png" and path.read_bytes() == data
+        path.write_bytes(b"updated")
+        assert upload.read_bytes() == source.read_bytes() == data
+    finally:
+        path.unlink()
+
+
+@pytest.mark.asyncio
+async def test_runner_rejects_unsafe_or_mismatched_file_tickets(tmp_path, monkeypatch):
+    directory = tmp_path / "handoff"
+    directory.mkdir()
+    monkeypatch.setenv("ASTRBOT_SDK_TRANSFER_DIR", str(directory))
+    source = tmp_path / "payload"
+    source.write_bytes(b"payload" * 32768)
+    outside = tmp_path / ("a" * 32 + ".part")
+    outside.touch()
+    host = AsyncMock(
+        side_effect=[
+            {"upload_id": "up_1", "file_ticket": f"../{outside.name}"},
+            {},
+            {"size": 10, "file_ticket": outside.name},
+        ]
+    )
+    assets = make_assets(invoker=host)
+    with pytest.raises(InvalidRequest):
+        await assets.upload(source)
+    host.assert_awaited_with("assets.transfer", "upload_abort", {"upload_id": "up_1"})
+    assert outside.read_bytes() == b""
+    (directory / outside.name).write_bytes(b"short")
+    with pytest.raises(InvalidRequest):
+        await assets.download(AssetRef("ast_1"))
+    assert not list(directory.iterdir())
 
 
 @pytest.mark.asyncio
