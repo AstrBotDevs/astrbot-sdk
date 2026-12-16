@@ -595,6 +595,9 @@ Image.from_bytes(data, media_type="image/png")
 
 本地文件和 bytes 在 Result 或主动消息序列化时由 SDK 自动上传，RPC 协议只传 `AssetRef`。需要复用、持久化引用或主动下载入站媒体时，插件显式使用 `ctx.assets.upload()`、`ctx.assets.download()`。
 
+本地 Runner 可以通过临时文件与 Host 交换大附件。远端 Runner 使用分块 RPC。
+两种方式都保留原文件，下载结果都是插件可独立修改和删除的副本。插件无需判断运行位置。
+
 这里的“原始消息段”指 AstrBot 适配器解析后的消息链，不是平台 SDK 的 raw event、message 或 client。
 
 ### 资产生命周期

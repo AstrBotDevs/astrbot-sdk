@@ -181,6 +181,25 @@ Host                         Runner
  | --------------------------> |
 ```
 
+## 本地文件传输
+
+Host 启动本地 Runner 时可以通过 `ASTRBOT_SDK_TRANSFER_DIR` 指定本次进程独有的交换目录。
+只有双方都支持文件交接时才使用该目录。Host 为每次传输生成一个随机文件名
+（32 位小写十六进制字符加 `.part`），通过 `file_ticket` 发给 Runner。
+双方都只在本地已知的目录下解析这个文件名。RPC 继续负责权限、配额、提交和取消。
+
+- 上传附件时，Runner 可在 `upload_begin` 或 `upload_begin_scoped` 中携带 `local_file=true`。
+  收到票据后，Runner 将内容写入新文件，再调用 `upload_commit`。Host 校验大小并保存独立副本。
+  没有票据时继续使用 `upload_chunk`。小文件仍可直接内联上传。
+- 下载时，Runner 可在 `stat` 请求中携带 `local_file=true`。Host 可以返回一个独立副本的票据。
+  Runner 领取副本后由插件负责删除。没有票据时继续使用分块 `read`。
+- Web 请求可包含 `file_ticket`。文件响应采用本地交接时，首帧同时返回 `info` 和
+  `local_file=true`，随后结束。动态流、超过 50 MiB 的文件和远端响应继续按原协议传输。
+- View 通过清单声明可访问的页面。Host 可以在本地安装目录中直接读取页面资源，
+  远端继续使用 `views.read`。静态资源不占用插件的附件配额。
+
+同组插件共享进程和系统文件权限。票据用于限定一次 RPC 的文件交接范围，无法隔离同进程内的插件。
+
 ## Invocation 与 `yield`
 
 Host 使用一个 ID 发起调用：

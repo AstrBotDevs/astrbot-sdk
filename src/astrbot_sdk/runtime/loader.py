@@ -32,6 +32,7 @@ from ..errors import (
     PluginImportError,
 )
 from ..events import MessageEvent
+from ..file_transfer import FileChunks
 from ..lifecycle import ConfigChangedEvent, ShutdownEvent
 from ..messages import to_message_chain
 from ..registration import (
@@ -230,6 +231,9 @@ class LoadedPlugin:
         outcome = registration.handler(facade, **request.path_params)
         result = await outcome if inspect.isawaitable(outcome) else outcome
         info, chunks = await normalize_web_result(result)
+        if isinstance(chunks, FileChunks) and await chunks.handoff(request.file_ticket):
+            yield {"info": info, "local_file": True}
+            return
         yield {"info": info}
         async for chunk in chunks:
             yield {"chunk": chunk}
