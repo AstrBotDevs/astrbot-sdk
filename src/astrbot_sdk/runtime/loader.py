@@ -448,9 +448,9 @@ class LoadedPlugin:
             stage_payload: Snapshot fields of the stage DTO.
 
         Returns:
-            Dict with write ops and an optional decision.
+            Write operations to apply after successful execution.
         """
-        from ..hooks import build_stage_dto
+        from ..hooks import HookDTO, LLMRequest, build_stage_dto
         from ..registration import _HOOK_KINDS
 
         registration = self.get_handler(handler_id)
@@ -460,7 +460,8 @@ class LoadedPlugin:
                 f"handler {handler_id!r} is not a hook handler"
             )
         stage = kind.value.removeprefix("hook.")
-        dto = build_stage_dto(stage, stage_payload)
+        ctx = self.instance.context
+        dto = build_stage_dto(stage, stage_payload, context=ctx)
 
         parameters = list(inspect.signature(registration.handler).parameters.values())
         args: list[Any] = []
@@ -470,7 +471,6 @@ class LoadedPlugin:
         if parameters and dto is not None:
             args.append(dto)
 
-        ctx = self.instance.context
         umo_token = ctx._bind_ambient_umo(event.umo if event is not None else None)
         event_token = ctx._bind_ambient_event(event)
         try:
@@ -490,11 +490,11 @@ class LoadedPlugin:
         finally:
             ctx._reset_ambient_event(event_token)
             ctx._reset_ambient_umo(umo_token)
-        from ..hooks import HookDTO
+            if isinstance(dto, LLMRequest):
+                await dto._close()
 
-        return {
-            "writes": dto._write_ops() if isinstance(dto, HookDTO) else [],
-        }
+        writes = dto._write_ops() if isinstance(dto, (HookDTO, LLMRequest)) else []
+        return {"writes": writes}
 
     async def _prepare_result(self, result: EventResult | None) -> EventResult | None:
         # Upload local media sources so outbound chains only carry asset

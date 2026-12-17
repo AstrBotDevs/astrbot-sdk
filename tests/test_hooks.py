@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
+
 import pytest
 
+from astrbot_sdk.capabilities import CapabilitySet
 from astrbot_sdk.context import PluginInfo, PluginRuntimeKind
+from astrbot_sdk.conversations import ImagePart, Message
+from astrbot_sdk.errors import CapabilityDenied, InvalidRequest
 from astrbot_sdk.hooks import (
     HookWriteError,
     LLMRequest,
@@ -13,55 +19,81 @@ from astrbot_sdk.messages import MessageChain
 from astrbot_sdk.protocol.codec import decode_value, encode_value
 
 
-def test_dto_records_field_and_list_ops() -> None:
-    dto = build_stage_dto(
+def test_request_is_read_only_and_checks_edits_before_recording() -> None:
+    ctx = SimpleNamespace(capabilities=CapabilitySet.from_ids("llm.observe"))
+    request = build_stage_dto(
         "llm_request",
         {
-            "prompt": "hi",
-            "system_prompt": "base",
-            "contexts": [{"role": "user", "content": "hi"}],
-            "image_urls": [],
-            "audio_urls": [],
-            "model": "m1",
+            "input": Message("user", "hi"),
+            "has_prompt": True,
+            "input_extra_count": 0,
+            "request_id": "r",
+            "context_count": 0,
+        },
+        context=ctx,
+    )
+    assert isinstance(request, LLMRequest)
+    with pytest.raises(AttributeError):
+        request.input.content = "bad"
+    for field in ("prompt", "system_prompt", "model", "provider_id", "contexts"):
+        with pytest.raises(AttributeError):
+            setattr(request, field, "bad")
+    with pytest.raises(CapabilityDenied):
+        request.set_prompt("bad")
+    assert request.input.content == "hi"
+
+    ctx.capabilities = CapabilitySet.from_ids("llm.observe", "llm.modify")
+    for message in (
+        Message("system", "bad"),
+        Message("assistant", "bad", tool_calls=({"name": "bad"},)),
+        Message("user", (ImagePart("file:///secret"),)),
+        Message("user", " "),
+    ):
+        with pytest.raises(InvalidRequest):
+            request.append_context(message)
+    assert request._write_ops() == []
+
+
+async def test_request_close_cancels_background_history_read_and_keeps_edits():
+    started, closed = asyncio.Event(), asyncio.Event()
+
+    async def history(*args):
+        try:
+            started.set()
+            await asyncio.Event().wait()
+            yield [Message("user", "late")]
+        finally:
+            closed.set()
+
+    request = LLMRequest(
+        SimpleNamespace(
+            capabilities=CapabilitySet.from_ids("llm.observe", "llm.modify"),
+            _invoke_capability_stream=history,
+        ),
+        {
+            "request_id": "active",
+            "input": Message("user", "hi"),
+            "has_prompt": True,
+            "input_extra_count": 0,
+            "context_count": 1,
         },
     )
-    dto.system_prompt += " be a cat"
-    dto.contexts.append({"role": "user", "content": "more"})
-    dto.model = "m2"
-    dto.image_urls.clear()
-
-    ops = dto._write_ops()
-    assert ops[0] == {"field": "system_prompt", "op": "set", "value": "base be a cat"}
-    assert ops[1]["op"] == "append"
-    assert ops[2] == {"field": "model", "op": "set", "value": "m2"}
-    assert ops[3] == {"field": "image_urls", "op": "clear"}
-    # Local state reflects every mutation regardless of forwarding.
-    assert dto.system_prompt == "base be a cat"
-    assert len(dto.contexts) == 2
-    assert dto.image_urls == []
+    request.set_prompt("updated")
+    read = asyncio.create_task(request.get_contexts(limit=1))
+    await asyncio.wait_for(started.wait(), timeout=2)
+    await request._close()
+    with pytest.raises(asyncio.CancelledError):
+        await read
+    assert closed.is_set()
+    assert request._write_ops() == [{"op": "set_prompt", "value": "updated"}]
 
 
-def test_dto_replaces_list_items_as_whole_field_set() -> None:
-    dto = LLMRequest(contexts=[{"role": "user", "content": "a"}])
-    dto._init_lists()
-    dto.contexts[0] = {"role": "user", "content": "b"}
-    ops = dto._write_ops()
-    assert ops == [
-        {
-            "field": "contexts",
-            "op": "set",
-            "value": [{"role": "user", "content": "b"}],
-        },
-    ]
-
-
-def test_undeclared_field_fails_fast() -> None:
-    dto = build_stage_dto("llm_request", {"prompt": "x"})
-    assert dto.provider_id is None
+def test_other_dtos_still_record_assignments() -> None:
+    response = build_stage_dto("llm_response", {"content": "old"})
+    response.content = "new"
+    assert response._write_ops() == [{"field": "content", "op": "set", "value": "new"}]
     with pytest.raises(HookWriteError):
-        dto.provider_id = "different-provider"
-    with pytest.raises(HookWriteError):
-        dto.temperature = 0.5
+        response.temperature = 0.5
 
 
 def test_observe_only_stages_have_no_dto() -> None:

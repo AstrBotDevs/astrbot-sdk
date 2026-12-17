@@ -376,8 +376,8 @@ class _HooksNamespace:
     """Namespace for Pipeline hook decorators.
 
     Each stage has one decorator; hook handlers receive an injected event
-    (MessageEvent or None for plugin-initiated calls) plus a mutable
-    stage DTO, and return None or a Decision.
+    (MessageEvent or None for plugin-initiated calls) plus the
+    stage DTO, and return None.
     """
 
     def llm_request[HandlerT: Callable[..., Any]](

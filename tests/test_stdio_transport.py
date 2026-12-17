@@ -485,3 +485,116 @@ class TestPlugin(Star):
         assert not called
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_lazy_llm_request_edits_and_stream_cleanup(tmp_path: Path) -> None:
+    import asyncio
+    import json
+
+    from astrbot_sdk.assets import AssetRef
+    from astrbot_sdk.conversations import AudioPart, ImagePart, Message, TextPart
+    from astrbot_sdk.protocol.codec import encode_value
+
+    root = tmp_path / "lazy_request"
+    grants = ("llm.observe", "llm.modify")
+    write_plugin(
+        root,
+        """
+from astrbot_sdk import Star, hooks
+from astrbot_sdk.assets import AssetRef
+from astrbot_sdk.conversations import Message, TextPart, ImagePart, AudioPart
+
+class TestPlugin(Star):
+    @hooks.llm_request()
+    async def edit(self, request):
+        assert request.input.content[-1] == ImagePart(AssetRef("image"))
+        for _ in range(2):
+            assert await request.get_system_prompt() == "system"
+        request.set_provider("new")
+        assert request.model is None
+        request.set_model("m")
+        request.set_prompt("updated")
+        request.append_user_content("more")
+        assert request.input.content == (
+            TextPart("updated"), TextPart("extra"), TextPart("more"),
+            ImagePart(AssetRef("image")),
+        )
+        request.append_context(Message("user", "added"))
+        assert request.context_count == 4
+        assert await request.get_contexts(limit=1) == (Message("user", "added"),)
+        page = await request.get_contexts(limit=2, offset=1)
+        assert page[1].content == (AudioPart(AssetRef("audio")),)
+        try:
+            page[0].tool_calls[0]["function"]["name"] = "changed"
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("mutable tool calls")
+        self.retained = request.iter_contexts()
+        assert (await anext(self.retained)).content == "first"
+""",
+        required_capabilities=grants,
+    )
+    calls = []
+    closed = asyncio.Event()
+
+    async def history(start):
+        if start == 0:
+            try:
+                yield [Message("user", "first")]
+            finally:
+                closed.set()
+            return
+        yield [Message("assistant", tool_calls=({"function": {"name": "demo"}},))]
+        wire = json.dumps(
+            encode_value(Message("user", (AudioPart(AssetRef("audio")),)))
+        )
+        yield {"fragment": wire[:17], "final": False}
+        yield {"fragment": wire[17:], "final": True}
+
+    async def host(grant, operation, payload):
+        assert grant.id == "llm.observe" and payload.pop("request_id") == "r"
+        calls.append((operation, payload))
+        return (
+            "system" if operation == "get_system_prompt" else history(payload["start"])
+        )
+
+    client = StdioPluginClient(root, capability_handler=host)
+    try:
+        await client.start(granted_capabilities=CapabilitySet.from_ids(*grants))
+        result = await client.invoke_hook(
+            "edit",
+            make_event(),
+            "llm_request",
+            {
+                "request_id": "r",
+                "model": "old",
+                "has_prompt": True,
+                "context_count": 3,
+                "input_extra_count": 1,
+                "input": Message(
+                    "user",
+                    (
+                        TextPart("hi"),
+                        TextPart("extra"),
+                        ImagePart(AssetRef("image")),
+                    ),
+                ),
+            },
+        )
+        assert calls == [
+            ("get_system_prompt", {}),
+            ("get_contexts", {"start": 1, "limit": 2}),
+            ("get_contexts", {"start": 0, "limit": 3}),
+        ]
+        assert result["writes"] == [
+            {"op": "set_provider", "provider_id": "new", "model": None},
+            {"op": "set_model", "value": "m"},
+            {"op": "set_prompt", "value": "updated"},
+            {"op": "append_user_content", "value": TextPart("more")},
+            {"op": "append_context", "value": Message("user", "added")},
+        ]
+        await asyncio.wait_for(closed.wait(), timeout=2)
+    finally:
+        await client.close()

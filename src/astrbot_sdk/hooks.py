@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
+from ._llm_request import LLMRequest as LLMRequest
 from .llm import ChatResponse
 from .messages import MessageChain
 from .protocol.codec import decode_value, encode_message_chain, encode_value
 from .protocol_registry import register_protocol_dataclass
 from .registration import hooks as _decorators
+
+if TYPE_CHECKING:
+    from .context import PluginContext
 
 llm_request = _decorators.llm_request
 llm_response = _decorators.llm_response
@@ -150,27 +154,6 @@ class HookDTO:
         return object.__getattribute__(self, "_ops")
 
 
-class LLMRequest(HookDTO):
-    """Mutable view of an outgoing LLM request for hooks."""
-
-    _fields = frozenset(
-        {
-            "prompt",
-            "system_prompt",
-            "contexts",
-            "image_urls",
-            "audio_urls",
-            "model",
-        },
-    )
-    _list_fields = frozenset({"contexts", "image_urls", "audio_urls"})
-
-    @property
-    def provider_id(self) -> str | None:
-        """Return the provider selected before this hook, if known to the Host."""
-        return self._values.get("provider_id")
-
-
 class LLMResponse(HookDTO):
     """Mutable view of an LLM response for hooks."""
 
@@ -216,17 +199,21 @@ class AgentEnd:
     response: ChatResponse | None
 
 
-def build_stage_dto(stage: str, payload: Any) -> Any:
+def build_stage_dto(
+    stage: str, payload: Any, *, context: PluginContext | None = None
+) -> Any:
     """Build the stage DTO for one hook stage from its snapshot payload.
 
-    Tracked (mutable) stages return HookDTO; observe stages return a frozen
-    DTO or None.
+    Request hooks bind lazy reads to their plugin context. Other stages use
+    tracked or frozen DTOs.
     """
     payload = dict(payload or {})
     if stage == "llm_request":
-        dto: Any = LLMRequest(**payload)
-    elif stage == "llm_response":
-        dto = LLMResponse(**payload)
+        if context is None:
+            raise ValueError("llm_request requires a plugin context")
+        return LLMRequest(context, payload)
+    if stage == "llm_response":
+        dto: Any = LLMResponse(**payload)
     elif stage == "tool_call":
         dto = ToolCall(**payload)
     elif stage == "tool_result":

@@ -348,7 +348,7 @@ async def shutdown(self, event: ShutdownEvent) -> None:
 
 ## Hooks
 
-每个阶段使用一个装饰器。Hook 是异步方法，返回 `None`，不能 `yield`。可写阶段直接修改传入的对象。
+每个阶段使用一个装饰器。Hook 是异步方法，返回 `None`，不能 `yield`。`llm_request` 通过方法修改请求，其他可写阶段直接修改传入的对象。
 
 | 装饰器 | 可接收的参数 | 注册权限 | 修改权限 |
 | --- | --- | --- | --- |
@@ -367,40 +367,55 @@ async def shutdown(self, event: ShutdownEvent) -> None:
 
 `event` 是触发该阶段的 `MessageEvent`，没有关联消息时为 `None`。插件加载和卸载通知接收 `PluginInfo`。
 
-### 请求选用的模型提供商
+### 读取和修改 LLM 请求
 
-`hooks.llm_request` 提供只读的 `request.provider_id: str | None`。Core 在请求 Hook 前完成初始路由，
-因此它会反映本轮指定的提供商和图片请求选用的视觉提供商。后续失败重试可能切换实例。
-没有关联提供商的运行时或旧版 Host 返回 `None`。`request.model` 仍表示可选的模型名覆盖。
-`ctx.llm.list_providers(ProviderKind.CHAT)` 返回的 [ProviderInfo](./capabilities-v1.md#llm) 可按该 ID 匹配。
+`@hooks.llm_request()` 收到的 `LLMRequest` 属性只读。Core 已完成初始路由，`provider_id` 反映本轮指定的提供商或图片请求选用的视觉提供商。后续失败重试可能切换实例。
 
-### 修改模型
+| 接口 | 含义 |
+| --- | --- |
+| `request.provider_id: str \| None` | 本轮提供商 ID。值为 `None` 的运行时不支持切换提供商或模型 |
+| `request.model: str \| None` | 本轮覆盖的模型名 |
+| `request.input: Message` | 当前用户输入，随请求下发。纯文本为字符串，多段内容按提示词、附加内容、图片、音频排列 |
+| `request.context_count: int` | 历史消息条数，含本次 Hook 已追加的消息，不含当前输入 |
+| `await request.get_system_prompt()` | 首次调用时读取系统提示词，本次 Hook 内复用 |
+| `await request.get_contexts(limit=10, offset=0)` | 跳过最近 `offset` 条，再取最近至多 `limit` 条，返回从旧到新的 `tuple[Message, ...]`。`limit` 必填，`offset` 默认为 0 |
+| `async for message in request.iter_contexts()` | 从旧到新按批拉取历史，逐条返回 `Message` |
 
-hook 收到的 `request`、`response`、`call`、`result` 是 Runner 本地的可写 DTO，不是 Host 内部对象。插件直接修改字段：
+只看 `input`、模型或条数时不会传输系统提示词和历史消息。当前输入和历史消息里的 `ImagePart.source`、`AudioPart.source` 都是 `AssetRef`。读取引用不会下载媒体。需要文件时调用 `await self.context.assets.download(part.source)`，需有 `assets.transfer` 权限。调用方负责删除下载到 Runner 的副本。请求的懒加载接口仅在当前 Hook 内有效，媒体引用随当前事件结束而失效。Host 只下载公网 HTTP(S) 媒体，无法确认归属的本地历史附件会显示为不可用。
+
+已获 `llm.modify` 的插件可通过以下同步方法修改请求。修改在当前 Hook 内立即可见，正常返回后由 Host 验证并应用。未获授权调用修改方法会立即抛出 `CapabilityDenied`。
+
+| 方法 | 作用 |
+| --- | --- |
+| `request.set_model(model)` | 设置模型名。传 `None` 恢复提供商默认模型 |
+| `request.set_provider(provider_id, *, model=None)` | 切换提供商。未指定模型时清除原模型覆盖 |
+| `request.set_prompt(prompt)` | 只替换当前用户的提示词，保留附加内容和附件 |
+| `request.append_user_content(content)` | 追加字符串、`TextPart`、`ImagePart` 或 `AudioPart` |
+| `request.append_context(message)` | 追加一条 `user` 或 `assistant` 消息，不能携带工具调用或工具调用 ID |
+
+系统提示词和原有历史均只读。`Message`、`TextPart`、`ImagePart`、`AudioPart` 从 `astrbot_sdk.conversations` 导入。追加图片、音频需使用 `AssetRef`，可以复用输入中的引用或先用 `ctx.assets.upload()` 上传。
+
+上述修改适用于 AstrBot 原生 Agent。第三方 Agent 的提供商和模型由对应运行时管理，调用 `set_provider()` 或 `set_model()` 会导致 Host 拒绝整批修改。第三方 Agent 对附加内容和历史的支持取决于适配器。
 
 ```python
-from astrbot_sdk import MessageEvent, hooks
+from astrbot_sdk import hooks
 from astrbot_sdk.hooks import LLMRequest
 
 
 @hooks.llm_request(priority=10)
-async def add_instruction(
-    self,
-    event: MessageEvent | None,
-    request: LLMRequest,
-) -> None:
-    request.system_prompt += "Answer concisely."
+async def add_instruction(self, request: LLMRequest) -> None:
+    if not self.context.capabilities.has("llm.modify"):
+        return
+    recent = await request.get_contexts(limit=1)
+    if recent and recent[-1].role == "assistant":
+        request.append_user_content("请简短回复。")
 ```
 
-handler 返回后，SDK 把记录到的写操作转换为类型化修改请求发送给 Host，Host 校验授权后应用：
+### 其他可写阶段
 
-- 注册权限见上表。
-- 应用修改需要对应域的 `.modify` capability。未授予 modify 时，插件的写操作在 Runner 本地仍然生效，但不转发给 Host，修改不影响 Pipeline，并向插件 logger 写入一条 warning。插件代码路径不需要感知授权状态。
-- 需要主动降级的插件可以检查 `ctx.capabilities.has(...)`。
+`response`、`call`、`result` 仍支持直接赋值以及列表的追加、扩展、清空和整体替换。写入未定义字段会抛出 `AttributeError`。Host 只会应用已授权的修改。
 
-可写 DTO 支持的写操作：字段赋值、list append/extend/clear、整体替换 list。写入未定义的字段立即抛出 `AttributeError`。
-
-同一阶段的所有 hook 按 priority 从高到低依次执行，每个 hook 看到之前 hook 的修改应用后的 current 状态。
+同一阶段的 Hook 按优先级从高到低依次执行，每个 Hook 都能看到之前 Hook 已生效的修改。
 
 ### 修改工具参数
 

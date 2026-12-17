@@ -125,6 +125,19 @@ SDK 解码时将 `isolated` 映射到 `PluginRuntimeKind.SDK`，将 `in_process`
 
 `message.send` 能力的 `reply` 操作用于回复当前消息。输入包含当前事件的 `source_token`、编码后的 `message` 消息链和布尔值 `quote`（默认 `false`），不接受 `umo`。Host 只接受当前连接上仍有效的事件引用，发送完成后返回 `null`。缺少授权或引用失效时直接失败，不回退到主动发送。`send` 操作仍用于指定会话。
 
+### LLM 请求 Hook
+
+Host 调用 `hook.llm_request` 时只下发本次 Hook 的 `request_id`、当前 `input: Message`、`model`、`provider_id`、`context_count`、`has_prompt` 和 `input_extra_count`。
+最后两个字段标识提示词和附加内容在当前输入中的位置。输入和历史中的媒体只传 `AssetRef`。
+
+Runner 用 `llm.observe` 按需读取此请求，两个操作均需传入 `request_id`。
+
+- `get_system_prompt` 返回字符串。
+- `get_contexts` 接收从最旧一条起算的绝对下标 `start` 和条数 `limit`，按序流式返回 `list[Message]`。单条消息超出帧限制时，Host 改为分段发送 `{"fragment": "...", "final": false}`，最后一段标记 `final: true`。Runner 拼接片段后按 JSON 解码一条协议消息。提前结束迭代时关闭流。
+
+Hook 正常结束后，Runner 通过 `writes` 按顺序返回 `llm.modify` 操作。
+`set_provider` 带 `provider_id` 和 `model`，其余操作 `set_model`、`set_prompt`、`append_user_content`、`append_context` 均带 `value`。追加内容和消息分别使用协议中的内容段和 `Message` 编码。
+
 ## Runner 调用 Host
 
 Runner 中的类型化 `ctx.*` 服务通过普通双向 RPC 调用 Host。SDK 内部使用：
