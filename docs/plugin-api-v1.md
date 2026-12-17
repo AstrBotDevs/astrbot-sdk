@@ -79,8 +79,13 @@ class Star[ConfigT]:
 
 ### 插件配置
 
-本地 SDK 插件在插件目录中提供 `_conf_schema.json`。AstrBot 使用同一份 schema
-生成后台表单，并把用户填写的值保存到 Host 的 `data/config/<插件安装名>_config.json`。
+本地 SDK 插件在插件根目录中提供 [`config.schema.json`](../examples/hello/config.schema.json)。
+Core 读取这份文件生成后台表单，并把用户填写的值保存到 Host 的
+`data/config/<插件安装名>_config.json`。插件代码通过 `self.config` 读取配置。
+
+支持新文件名的 Core 仍兼容 `_conf_schema.json`。两个文件同时存在时，只读取
+`config.schema.json`。改名不会改变用户配置的保存位置。需要兼容旧版 Core 时，
+可以继续使用旧文件名。
 
 ```json
 {
@@ -111,8 +116,9 @@ Host 以普通字典把配置传给 Runner。`self.config` 和 `self.context.con
 在管理页修改并保存插件配置。直接修改 `self.config` 字典只会影响当前 Runner 的内存，SDK 没有保存配置的方法。
 
 外部 Runner 使用相同的值文件，文件名使用 Host 的插件登记名。登记信息中可用
-`config_schema_path` 指定 Host 上的 `_conf_schema.json`，相对路径从
-`data/config/` 解析。
+`config_schema_path` 指定 Host 上的配置定义文件，例如
+`plugin_schemas/my_plugin/config.schema.json`。相对路径从 `data/config/` 解析，
+已有的显式路径继续有效。
 
 ## 插件 KV 存储
 
