@@ -1,0 +1,7 @@
+{
+  "greeting": {
+    "type": "string",
+    "description": "Greeting",
+    "default": "Hello"
+  }
+}

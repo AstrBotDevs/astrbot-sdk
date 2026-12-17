@@ -77,7 +77,9 @@ cp -r packages/astrbot-sdk-new/examples/hello data/plugins/astrbot_sdk_hello
 /hello
 ```
 
-应收到 `Hello, <你的名字>!`。
+默认应收到 `Hello, <你的名字>!`。使用支持 `config.schema.json` 的 Core 时，
+在 WebUI 中将示例插件的 `greeting` 改为 `Hi` 并保存。再次发送 `/hello`，
+应收到 `Hi, <你的名字>!`。
 
 SDK 插件的判定依据是 `metadata.yaml`：
 
@@ -117,7 +119,7 @@ Core 在启动或全量重载时为本地 SDK 插件[自动分组](./plugin-runt
       "plugin_id": "xxx",
       "token": "...",
       "capabilities": [],
-      "config_schema_path": "plugin_schemas/my_plugin/_conf_schema.json"
+      "config_schema_path": "plugin_schemas/my_plugin/config.schema.json"
     }
   ]
 }
