@@ -213,7 +213,7 @@ Host 启动本地 Runner 时可以通过 `ASTRBOT_SDK_TRANSFER_DIR` 指定本次
 
 同组插件共享进程和系统文件权限。票据用于限定一次 RPC 的文件交接范围，无法隔离同进程内的插件。
 
-## Invocation 与 `yield`
+## Invocation、`return` 与 `yield`
 
 Host 使用一个 ID 发起调用：
 
@@ -230,7 +230,14 @@ Host 使用一个 ID 发起调用：
 }
 ```
 
-handler 每次 `yield` 时，Runner 递增 invocation 内的 `sequence`：
+普通协程的返回值随终止响应一起发送，Host 交付一次结果，无需发送 `ack`。
+例如，处理器返回 `None` 或执行到函数末尾时，Runner 发送以下响应。
+
+```json
+{"type":"response","id":"call-1","result":{"return":null}}
+```
+
+异步生成器每次 `yield` 时，Runner 递增本次调用的 `sequence`。
 
 ```json
 {
@@ -252,7 +259,8 @@ Runner 此时暂停生成器。Host 完成对应的下游 Pipeline 后发送：
 {"type":"ack","id":"call-1","sequence":1}
 ```
 
-只有收到序号相同的 `ack`，Runner 才请求生成器的下一项。handler 完成后返回：
+只有收到序号相同的 `ack`，Runner 才请求生成器的下一项。生成器结束时发送以下响应，
+其中 `result: null` 表示没有更多结果，Host 不再交付额外的 `None`。
 
 ```json
 {"type":"response","id":"call-1","result":null}
@@ -261,7 +269,9 @@ Runner 此时暂停生成器。Host 完成对应的下游 Pipeline 后发送：
 规则：
 
 - `yield None` 仍产生 `yield` frame，表示只向后继续 Pipeline。
-- `Propagation.STOP` 会关闭生成器；Host 不发送 `ack`。
+- 返回值与 `event_extra` 合并编码超限时，Runner 在写出任何字节前改用 `yield` 发送
+  已有结果，收到 `ack` 后通过终止响应发送附加字段。处理器只执行一次。
+- `Propagation.STOP` 始终使用最后一个 `yield` 结束调用，Host 不发送 `ack`。
 - 事件附加字段的写入通过终止 frame 的可选 `event_extra` 对象回传。普通
   handler、hook 和工具使用成功 response，停止传播的 handler 使用最后一个
   yield。字段只包含通过 `set_extra()` 写入的键。

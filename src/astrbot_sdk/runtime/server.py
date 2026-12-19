@@ -34,6 +34,7 @@ from ..protocol import (
     encode_result,
     encode_value,
 )
+from ..protocol.frames import _FrameTooLarge
 from ..registration import (
     HandlerKind,
     HandlerRegistration,
@@ -614,6 +615,11 @@ class PluginServer:
                 str(key): decode_value(value) for key, value in raw_kwargs.items()
             }
             sequence = 0
+            # Async generators may run arbitrary code after yielding. Only a
+            # coroutine has already finished by the time its result is available.
+            single = inspect.iscoroutinefunction(
+                self.loaded_plugin.get_handler(handler_id).handler
+            )
             # The loader must reset its ContextVar tokens in this task even
             # when the consumer stops or cancels while waiting for an ACK.
             stream = self.loaded_plugin.invoke(handler_id, *args, **kwargs)
@@ -623,11 +629,27 @@ class PluginServer:
                     stopped = (
                         result is not None and result.propagation is Propagation.STOP
                     )
+                    encoded = encode_result(result)
+                    if single and not stopped:
+                        try:
+                            await self._send(
+                                ResponseFrame(
+                                    id=frame.id,
+                                    result={"return": encoded},
+                                    event_extra=event._extra_writes if event else None,
+                                )
+                            )
+                        except _FrameTooLarge:
+                            # The result and extras may fit separately. Deliver
+                            # the existing value without invoking the plugin again.
+                            pass
+                        else:
+                            return
                     await self._send(
                         YieldFrame(
                             id=frame.id,
                             sequence=sequence,
-                            result=encode_result(result),
+                            result=encoded,
                             event_extra=event._extra_writes
                             if stopped and event
                             else None,

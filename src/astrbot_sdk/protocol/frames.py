@@ -13,6 +13,10 @@ PROTOCOL_VERSION = 1
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 
 
+class _FrameTooLarge(InvalidRequest):
+    """Signal an outbound encoding overflow before writing any bytes."""
+
+
 @dataclass(frozen=True, slots=True)
 class RequestFrame:
     """Represent a Host request."""
@@ -139,7 +143,7 @@ def encode_frame(frame: ProtocolFrame) -> bytes:
     except (TypeError, ValueError) as exc:
         raise InvalidRequest(f"protocol frame is not JSON serializable: {exc}") from exc
     if len(encoded) > MAX_FRAME_BYTES:
-        raise InvalidRequest("protocol frame exceeds the size limit")
+        raise _FrameTooLarge("protocol frame exceeds the size limit")
     return encoded
 
 
