@@ -9,7 +9,12 @@ import pytest
 
 from astrbot_sdk.capabilities import CapabilitySet
 from astrbot_sdk.context import PluginContext, PluginInfo, PluginRuntimeKind
-from astrbot_sdk.errors import HostUnavailable, InvalidRequest, RemoteHostError
+from astrbot_sdk.errors import (
+    HostUnavailable,
+    InvalidRequest,
+    NotFound,
+    RemoteHostError,
+)
 from astrbot_sdk.events import (
     UMO,
     IncomingMessage,
@@ -120,7 +125,44 @@ async def test_wait_registers_with_host_payload() -> None:
     assert payload["key"] == "platform-1:group:group-1"
     assert payload["timeout"] == 30.0
     assert payload["umo_scoped"] is True
+    assert payload["match"] == "umo"
     assert host.calls[-1][1] == "stop"
+
+
+@pytest.mark.asyncio
+async def test_custom_filter_subclass_keeps_runner_matching() -> None:
+    class Extended(DefaultSessionFilter):
+        def filter(self, event: MessageEvent) -> str:
+            return event.get_message_str()
+
+    host = _Host()
+    _, sessions = make_service(host)
+    async with sessions.wait(make_event(), filter=Extended()):
+        assert "match" not in host.calls[0][2]
+        assert sessions._consider(make_event("other")) == []
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_registration_releases_claim() -> None:
+    started = asyncio.Event()
+
+    class BlockingHost(_Host):
+        async def __call__(self, capability, operation, payload):
+            await super().__call__(capability, operation, payload)
+            if operation == "register":
+                started.set()
+                await asyncio.Future()
+
+    host = BlockingHost()
+    _, sessions = make_service(host)
+    task = asyncio.create_task(sessions.wait(make_event()).__aenter__())
+    await asyncio.wait_for(started.wait(), timeout=1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not sessions._waiters
+    assert [op for _, op, _ in host.calls] == ["register", "stop"]
+    assert host.calls[0][2]["waiter_id"] == host.calls[1][2]["waiter_id"]
 
 
 @pytest.mark.asyncio
@@ -157,6 +199,8 @@ async def test_consider_matches_by_filter_key() -> None:
     event = make_event()
 
     async with sessions.wait(event, filter=SenderSessionFilter()):
+        assert host.calls[0][2]["match"] == "sender"
+        assert host.calls[0][2]["sender_id"] == event.message.sender.id
         waiter_id = next(iter(sessions._waiters))
         matched = sessions._consider(make_event(sender_id="42"))
         assert matched == [
@@ -187,17 +231,24 @@ async def test_consider_treats_failing_filter_as_non_match() -> None:
 
 @pytest.mark.asyncio
 async def test_next_returns_delivered_event_without_rearm_when_queued() -> None:
-    host = _Host()
+    class EarlyReplyHost(_Host):
+        async def __call__(self, capability, operation, payload):
+            if operation == "register":
+                sessions._deliver(payload["waiter_id"], make_event(text="answer"))
+            return await super().__call__(capability, operation, payload)
+
+    host = EarlyReplyHost()
     _, sessions = make_service(host)
     event = make_event()
 
     async with sessions.wait(event) as session:
         waiter_id = next(iter(sessions._waiters))
-        sessions._deliver(waiter_id, make_event(text="answer"))
-        got = await session.next()
+        got = await asyncio.wait_for(session.next(), timeout=1)
         assert got.get_message_str() == "answer"
     # register + stop only; the queued event must not trigger a rearm call.
     assert [call[1] for call in host.calls] == ["register", "stop"]
+    with pytest.raises(NotFound):
+        sessions._deliver(waiter_id, make_event(text="late"))
 
 
 @pytest.mark.asyncio
@@ -226,6 +277,8 @@ async def test_next_raises_timeout_on_host_timeout_push() -> None:
     async with sessions.wait(event) as session:
         waiter_id = next(iter(sessions._waiters))
         sessions._timeout(waiter_id)
+        with pytest.raises(NotFound):
+            sessions._deliver(waiter_id, make_event(text="late"))
         with pytest.raises(TimeoutError):
             await session.next()
 
@@ -238,8 +291,11 @@ async def test_next_maps_expired_rearm_to_timeout() -> None:
     event = make_event()
 
     async with sessions.wait(event) as session:
+        waiter_id = next(iter(sessions._waiters))
         with pytest.raises(TimeoutError):
             await session.next()
+        with pytest.raises(NotFound):
+            sessions._deliver(waiter_id, make_event(text="late"))
 
 
 @pytest.mark.asyncio
@@ -249,7 +305,10 @@ async def test_fail_all_unblocks_waiters() -> None:
     event = make_event()
 
     async with sessions.wait(event) as session:
+        waiter_id = next(iter(sessions._waiters))
         sessions._fail_all(HostUnavailable("host gone"))
+        with pytest.raises(NotFound):
+            sessions._deliver(waiter_id, make_event(text="late"))
         with pytest.raises(HostUnavailable):
             await session.next()
 
