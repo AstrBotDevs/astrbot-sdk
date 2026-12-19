@@ -45,8 +45,8 @@
 
 ## SDK 服务
 
-- [x] **会话等待**：`ctx.sessions.wait()` 在 Runner 求值过滤器，由 Host
-  认领并拦截匹配消息。断线时 Host 清理本 Runner 的 waiter。
+- [x] **会话等待** `ctx.sessions.wait()` 由 Host 匹配内置过滤器，Runner
+  处理自定义过滤器。断线时 Host 清理本 Runner 的 waiter。
 - [x] **Web 路由**：`ctx.web.route` 支持逐块传输响应，大请求体按需拉取。
 - [x] **插件页面**：Runner 提供页面和 i18n 清单，并按需流式传输资源文件。
 - [ ] **Hook Decision 拦截**（`ToolCallDecision.block` /

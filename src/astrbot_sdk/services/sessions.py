@@ -23,9 +23,9 @@ logger = logging.getLogger(__name__)
 class SessionFilter(abc.ABC):
     """Map an inbound message event to the session key it belongs to.
 
-    The filter runs inside the Runner for every inbound event of a session
-    candidate; a wait matches when the produced key equals the key computed
-    on the initiating event.
+    A wait matches when a candidate produces the initiating event's key.
+    The Host can match the built-in filters directly. Custom filters,
+    including subclasses of the built-ins, run inside the Runner.
     """
 
     umo_scoped: bool = False
@@ -130,6 +130,7 @@ class SessionWait:
             try:
                 await self._service._rearm(waiter, effective)
             except NotFound as exc:
+                self._service._waiters.pop(waiter.id, None)
                 raise TimeoutError("session wait expired") from exc
         item = await waiter.queue.get()
         if isinstance(item, BaseException):
@@ -204,18 +205,32 @@ class SessionService:
 
     async def _register(self, waiter: _Waiter, event: MessageEvent) -> None:
         """Claim the session key on the Host and arm the first deadline."""
-        await self._ctx._invoke_capability(
-            _SESSION_WAIT_CAPABILITY,
-            "register",
-            {
-                "waiter_id": waiter.id,
-                "key": waiter.key,
-                "umo": event.umo,
-                "timeout": waiter.timeout,
-                "umo_scoped": bool(getattr(waiter.filter, "umo_scoped", False)),
-            },
-        )
+        payload = {
+            "waiter_id": waiter.id,
+            "key": waiter.key,
+            "umo": event.umo,
+            "timeout": waiter.timeout,
+            "umo_scoped": bool(getattr(waiter.filter, "umo_scoped", False)),
+        }
+        # Subclasses can override filter(), so only the two exact built-ins
+        # can be evaluated by the Host without a consider round trip.
+        if type(waiter.filter) is DefaultSessionFilter:
+            payload["match"] = "umo"
+        elif type(waiter.filter) is SenderSessionFilter:
+            payload.update(match="sender", sender_id=event.message.sender.id)
+        # Delivery can race the registration response across the wire.
         self._waiters[waiter.id] = waiter
+        try:
+            await self._ctx._invoke_capability(
+                _SESSION_WAIT_CAPABILITY, "register", payload
+            )
+        except asyncio.CancelledError:
+            # The Host may already hold the claim, and __aexit__ will not run.
+            await self._stop(waiter)
+            raise
+        except BaseException:
+            self._waiters.pop(waiter.id, None)
+            raise
 
     async def _rearm(self, waiter: _Waiter, timeout: float) -> None:  # noqa: ASYNC109
         """Reset the Host-side deadline for one waiter."""
@@ -227,7 +242,8 @@ class SessionService:
 
     async def _stop(self, waiter: _Waiter) -> None:
         """Release the Host-side session claim (best effort)."""
-        self._waiters.pop(waiter.id, None)
+        if self._waiters.pop(waiter.id, None) is None:
+            return  # Already expired or disconnected.
         with contextlib.suppress(Exception):
             await self._ctx._invoke_capability(
                 _SESSION_WAIT_CAPABILITY,
@@ -255,14 +271,23 @@ class SessionService:
         return matches
 
     def _deliver(self, waiter_id: str, event: MessageEvent) -> None:
-        """Queue one matched event for a waiting next() call."""
+        """Queue a matched event before the Host stops its propagation.
+
+        Args:
+            waiter_id: Waiter selected by the Host.
+            event: Message offered to that waiter.
+
+        Raises:
+            NotFound: The wait ended while delivery was in flight.
+        """
         waiter = self._waiters.get(waiter_id)
-        if waiter is not None:
-            waiter.queue.put_nowait(event)
+        if waiter is None:
+            raise NotFound("session wait has ended")
+        waiter.queue.put_nowait(event)
 
     def _timeout(self, waiter_id: str) -> None:
         """Fail one waiter with TimeoutError from the Host clock."""
-        waiter = self._waiters.get(waiter_id)
+        waiter = self._waiters.pop(waiter_id, None)
         if waiter is not None:
             waiter.queue.put_nowait(TimeoutError("session wait timed out"))
 
@@ -270,3 +295,4 @@ class SessionService:
         """Fail every pending waiter, e.g. on Runner shutdown."""
         for waiter in self._waiters.values():
             waiter.queue.put_nowait(error)
+        self._waiters.clear()
