@@ -75,12 +75,12 @@ SDK 在以下时机把本地来源替换为 `AssetRef`：
 结果编码路径必须是 async：Loader 在编码 outbound chain 前调用
 `prepare_outbound_chain(chain, assets)`。在活动事件上提交结果或即时回复时，自动上传的文件随事件清理。显式传入的 `AssetRef` 保留自身的生命周期。
 
-入站媒体相反：Host 把平台媒体登记为资产，组件携带 `AssetRef` 到达
-Runner；插件需要本地文件时显式调用 `ctx.assets.download(ref)`。
+入站媒体由 Host 按事件登记。收到同一事件的插件可复用同一个 `AssetRef.id`。
+需要独立的本地文件时，调用 `await ctx.assets.download(ref)`。
 
 ## 资产传输协议
 
-capability `assets.transfer`，默认授予、插件命名空间隔离、带大小配额。
+`assets.transfer` 默认授予。SDK 在 `stat`、`read` 和 `release` 的输入中自动附带可用的 `media_source_token`。
 
 ### 上传（Runner → Host）
 
@@ -92,7 +92,7 @@ upload_begin_scoped  {filename, media_type, size, ...scope}     -> {upload_id}
 upload_chunk         {upload_id, seq, data} × N                 -> {}
 upload_commit        {upload_id}                                -> {asset}
 upload_abort         {upload_id}                                -> {}
-release              {asset_id, source_token?}                  -> {}
+release              {asset_id, source_token?, media_source_token?} -> {}
 ```
 
 - 单片 ≤ 256 KiB（base64 前）。帧大小恒定有界。
@@ -106,8 +106,8 @@ release              {asset_id, source_token?}                  -> {}
 ### 下载（Host → Runner，拉模式）
 
 ```text
-stat  {asset_id}                  -> {size, media_type, filename}
-read  {asset_id, offset, length}  -> {data}
+stat  {asset_id, media_source_token?}                  -> {size, media_type, filename}
+read  {asset_id, offset, length, media_source_token?}  -> {data}
 ```
 
 `download()` 在 Runner 侧按片拉取、流式写入临时文件，返回 `Path`。
@@ -115,8 +115,7 @@ read  {asset_id, offset, length}  -> {data}
 
 ### 生命周期
 
-- 资产归 Host 持有，按插件命名空间隔离；引用其他插件的资产返回
-  `CAPABILITY_DENIED`。
+- 入站引用随事件失效。插件主动上传的资产按插件命名空间隔离，引用其他插件的上传资产返回 `CAPABILITY_DENIED`。
 - 每插件配额（总字节数 + 单文件上限）由 Host 配置，超限返回
   `RATE_LIMITED`。
 - `"persistent"` 为默认值。`"event"` 绑定当前事件；`"temporary"` 表示

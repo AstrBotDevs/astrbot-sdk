@@ -29,6 +29,25 @@ _AMBIENT_EVENT: ContextVar[tuple[PluginContext, MessageEvent] | None] = ContextV
     "ambient_event", default=None
 )
 
+_EVENT_MEDIA_CAPABILITIES = frozenset(
+    {
+        "agent.run",
+        "llm.agent",
+        "llm.generate",
+        "speech.transcribe",
+        "conversation.write",
+        "message.send",
+    }
+)
+_EVENT_MEDIA_OPERATIONS = frozenset(
+    {
+        ("assets.transfer", "stat"),
+        ("assets.transfer", "read"),
+        ("assets.transfer", "release"),
+        ("message.wait", "register"),
+    }
+)
+
 HostCapabilityInvoker = Callable[
     [str, str, Mapping[str, Any]],
     Awaitable[Any],
@@ -133,6 +152,19 @@ class PluginContext[ConfigT]:
         """Remove one dynamic tool handler from this context."""
         self.dynamic_tools.pop(handler_id, None)
 
+    def _with_media_source(
+        self, capability_id: str, operation: str, payload: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        """Attach the caller's media scope independently of the target event."""
+        if (
+            capability_id in _EVENT_MEDIA_CAPABILITIES
+            or (capability_id, operation) in _EVENT_MEDIA_OPERATIONS
+        ):
+            event = self._ambient_event()
+            if event is not None and event._source_token:
+                return {**payload, "media_source_token": event._source_token}
+        return payload
+
     async def _invoke_capability(
         self,
         capability_id: str,
@@ -161,7 +193,7 @@ class PluginContext[ConfigT]:
             return await self._host_capability_invoker(
                 capability_id,
                 operation,
-                payload,
+                self._with_media_source(capability_id, operation, payload),
             )
         except RemoteError as exc:
             raise map_remote_error(exc) from exc
@@ -218,5 +250,5 @@ class PluginContext[ConfigT]:
         return self._host_capability_stream_invoker(
             capability_id,
             operation,
-            payload,
+            self._with_media_source(capability_id, operation, payload),
         )

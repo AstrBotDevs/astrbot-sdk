@@ -80,7 +80,7 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | `event.plain_result`、`event.image_result`、`event.chain_result` | 为当前消息事件构造回复 Result |
 | `yield` | 把控制权交给后续 Pipeline |
 
-存储和附件传输使用插件级命名空间、大小限制和配额。插件数据目录是 Runner 本地路径；Host 不能直接使用该路径。SDK 在序列化消息时把本地图片、文件、音频和视频转换为 `AssetRef`。
+存储和主动上传的附件按插件隔离，受大小限制和配额约束。入站附件由 Host 按事件共享。插件数据目录是 Runner 本地路径，Host 不能直接使用该路径。SDK 在序列化消息时把本地图片、文件、音频和视频转换为 `AssetRef`。
 
 通过 `return` 或 `yield` 提交 `MessageResult` 或 `MessageLike` 由 Core 流水线处理，无需 `message.send`。
 
@@ -253,7 +253,7 @@ class AssetService:
     ) -> AsyncContextManager[AssetRef]: ...
 ```
 
-`AssetRef` 可以通过 stdio 或 WebSocket 传输。SDK 在序列化 Result 或主动消息时自动上传本地文件和 bytes，默认持久保存；协议中只传 `AssetRef`，不传 Runner 本地路径。
+`AssetRef` 可以通过 stdio 或 WebSocket 传输。SDK 在序列化 Result 或主动消息时自动上传本地文件和 bytes，协议中只传 `AssetRef`，不传 Runner 本地路径。
 
 `upload()` 默认持久保存，需提前释放时调用 `await ctx.assets.release(ref)`。指定 `lifetime="event"` 仅用于当前事件，`"temporary"` 保存一小时，正值 `datetime.timedelta` 可指定其他时长。`async with ctx.assets.temporary(...)` 使用一小时的有效期，并在退出时主动释放。详见[资产使用示例](plugin-api-v1.md#资产生命周期)。
 

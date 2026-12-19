@@ -173,6 +173,7 @@ Host 正常完成后返回：
 
 - `capability.invoke` 是 SDK 内部方法，不作为插件公开 API。
 - 插件调用类型化的 `ctx.llm`、`ctx.messages` 等服务。
+- 在活动事件中，使用媒体的普通和流式调用会在 `params.input` 顶层携带 `media_source_token`。Host 用它查找本次调用的事件媒体。回复目标 `source_token` 和 Agent 的 `source_event_id` 仍由各自的服务选择。
 - `capability` 是授权单位；`operation` 只选择该能力下的具体操作。
 - Frame 不携带 `plugin_id`。Host 根据连接确定插件身份。
 - Host 使用 `metadata.yaml` 声明、用户授权和当前 scope 的交集鉴权。
