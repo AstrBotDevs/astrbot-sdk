@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock
 import pytest
 import yaml
 
+from astrbot_sdk.agents import ImageInput
 from astrbot_sdk.assets import AssetRef
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
 from astrbot_sdk.context import PluginContext, PluginInfo, PluginRuntimeKind
@@ -245,12 +246,47 @@ async def test_event_asset_uses_current_host_token() -> None:
         ref = await assets.upload(b"data", lifetime="event")
         assert host.await_args.args[1] == "upload_scoped"
         assert host.await_args.args[2]["source_token"] == "t"
+        assert "media_source_token" not in host.await_args.args[2]
         await assets.release(ref)
         host.assert_awaited_with(
-            "assets.transfer", "release", {"asset_id": ref.id, "source_token": "t"}
+            "assets.transfer",
+            "release",
+            {"asset_id": ref.id, "source_token": "t", "media_source_token": "t"},
         )
     finally:
         assets._ctx._reset_ambient_event(token)
+
+
+@pytest.mark.asyncio
+async def test_media_scope_is_independent_of_agent_target_and_limited_to_caller() -> (
+    None
+):
+    host = AsyncMock(return_value="run_id")
+    ctx = make_assets(("agent.run", "llm.generate", "message.wait"), host)._ctx
+    other = make_assets(("agent.run",), host)._ctx
+    ref = AssetRef("ast_1")
+    target = replace(make_event(), _source_token="target")
+
+    async def stream(capability, operation, payload):
+        yield payload["media_source_token"]
+
+    ctx._host_capability_stream_invoker = stream
+    binding = ctx._bind_ambient_event(replace(make_event(), _source_token="caller"))
+    try:
+        await ctx.agent.run_turn(input_message=[ImageInput(ref)], source_event=target)
+        payload = host.await_args.args[2]
+        assert payload["source_event_id"] == "target"
+        assert payload["media_source_token"] == "caller"
+        assert [token async for token in ctx.llm.stream("describe")] == ["caller"]
+        async with ctx.sessions.wait():
+            assert host.await_args.args[2]["media_source_token"] == "caller"
+        assert "media_source_token" not in host.await_args.args[2]
+        await other.agent.run_turn(input_message=[], conversation_id="background")
+        assert "media_source_token" not in host.await_args.args[2]
+    finally:
+        ctx._reset_ambient_event(binding)
+    await ctx.agent.run_turn(input_message=[], conversation_id="background")
+    assert "media_source_token" not in host.await_args.args[2]
 
 
 @pytest.mark.asyncio
@@ -293,6 +329,7 @@ async def test_download_downloads_in_chunks(tmp_path: Path) -> None:
     payload = b"z" * (600 * 1024)
 
     async def invoker(capability: str, operation: str, params: dict[str, Any]):
+        assert params["media_source_token"] == "current"
         if operation == "stat":
             return {"size": len(payload), "filename": "big.bin"}
         if operation == "read":
@@ -301,7 +338,13 @@ async def test_download_downloads_in_chunks(tmp_path: Path) -> None:
         raise AssertionError(operation)
 
     assets = make_assets(invoker=invoker)
-    path = await assets.download(AssetRef(id="ast_1"))
+    binding = assets._ctx._bind_ambient_event(
+        replace(make_event(), _source_token="current")
+    )
+    try:
+        path = await assets.download(AssetRef(id="ast_1"))
+    finally:
+        assets._ctx._reset_ambient_event(binding)
     assert path.read_bytes() == payload
     path.unlink()
 
