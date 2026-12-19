@@ -4,7 +4,7 @@
 
 本文定义新版插件第一阶段的 Python API。Capability 和 `PluginContext` 服务见 [capabilities-v1.md](./capabilities-v1.md)，插件版本与运行模式见 [plugin-runtime-model.md](./plugin-runtime-model.md)。
 
-第一阶段不提供 session waiter、`event.wait_next()`、任意 Python 消息过滤器或平台原生 action。
+多轮问答使用 [`ctx.sessions.wait()`](./capabilities-v1.md)。第一阶段不提供 `event.wait_next()`、`on.message` 的自定义 Python 过滤器或平台原生 action。
 
 ## 设计结论
 
@@ -872,14 +872,15 @@ Host 错误通过 stdio 和 WebSocket 映射为相同的 SDK 异常。
 | `event.image_result(path)` | `event.image_result(path)` |
 | `event.unified_msg_origin`、`event.session` | `str(event.umo)`、`event.umo` |
 | `await event.send(...)` | `await event.reply(...)` |
+| `session_waiter` | `ctx.sessions.wait()` |
 | Host manager、Provider、Platform 对象 | 对应的类型化 `ctx.*` 服务 |
 
 这张表描述源码迁移，不表示两套接口可以在同一个插件中混用。旧插件继续由 AstrBot 自己的进程内加载器运行。
 
 ## 第一阶段不提供
 
-- session waiter 和 `event.wait_next()`；
-- 自定义 Python 消息 filter；
+- `event.wait_next()`；
+- 在 `on.message` 中使用自定义 Python 过滤器；
 - raw platform event 和原生 action；
 - Host Manager、Provider、Platform 或插件实例；
 - 运行时新增 command、message handler 或 hook；

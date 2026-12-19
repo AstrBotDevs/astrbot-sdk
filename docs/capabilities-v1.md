@@ -331,7 +331,9 @@ class SessionWait:
     ) -> MessageEvent: ...
 ```
 
-`SessionFilter` 是代码形态的会话键映射，在 Runner 侧求值；内置 `DefaultSessionFilter`（按 UMO）与 `SenderSessionFilter`（按 UMO + 发送者）。匹配到的入站消息被 Host 拦截并投递给等待方，对其他插件与管线不可见；`next()` 逐轮重置 Host 侧计时，超时抛 `TimeoutError`，退出 `async with` 即释放会话认领。
+Host 可以直接匹配两种内置过滤器。`DefaultSessionFilter` 按 UMO 匹配，`SenderSessionFilter` 还要求发送者与发起等待时相同。自定义 `SessionFilter` 和内置过滤器的子类仍由 Runner 计算会话键。
+
+Host 向等待方成功投递消息后才停止传播。若等待已结束，迟到的消息继续走正常流水线。`next()` 逐轮重置 Host 侧计时，超时抛出 `TimeoutError`。退出 `async with` 即释放会话认领。
 
 ### LLM
 
