@@ -305,6 +305,15 @@ class PluginClient:
                     )
                 elif isinstance(frame, ResponseFrame):
                     completed = True
+                    # Only ordinary returns can be carried by the terminal frame.
+                    # Keep extras pending until the caller consumes the result.
+                    if frame.result is not None:
+                        if (
+                            not isinstance(frame.result, dict)
+                            or "return" not in frame.result
+                        ):
+                            raise InvalidRequest("invalid handler return frame")
+                        yield decode_result(frame.result["return"])
                     if event is not None and frame.event_extra:
                         event._extra_writes.update(frame.event_extra)
                     return

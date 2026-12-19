@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import yaml
@@ -237,6 +238,40 @@ class TestPlugin(Star):
 
 
 @pytest.mark.asyncio
+async def test_large_result_and_extras_fit_separately(tmp_path: Path) -> None:
+    from astrbot_sdk.protocol import MAX_FRAME_BYTES
+
+    root = tmp_path / "combined"
+    write_plugin(
+        root,
+        """
+from astrbot_sdk import Star, on
+
+class TestPlugin(Star):
+    calls = 0
+
+    @on.command("both")
+    async def both(self, event, size: int):
+        self.calls += 1
+        event.set_extra("payload", "x" * size)
+        return str(self.calls) * size
+""",
+    )
+    client = StdioPluginClient(root, python_executable=Path(sys.executable))
+    try:
+        await client.start()
+        size = MAX_FRAME_BYTES // 2
+        event = make_event()
+        results = [r async for r in client.invoke("both", event, size=size)]
+        assert [r.message.text for r in results] == ["1" * size]
+        assert event.get_extra("payload") == "x" * size
+        again = [r async for r in client.invoke("both", make_event(), size=1)]
+        assert [r.message.text for r in again] == ["2"]
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
 async def test_stdio_command_event_injection_matches_schema(tmp_path: Path) -> None:
     plugin_root = tmp_path / "command_args"
     write_plugin(
@@ -257,6 +292,10 @@ class TestPlugin(Star):
     @on.command("who")
     async def who(self, source: MessageEvent, /):
         return source.message.sender.name
+
+    @on.command("quiet")
+    async def quiet(self, event):
+        event.set_extra("seen", True)
 """,
     )
     client = StdioPluginClient(plugin_root, python_executable=Path(sys.executable))
@@ -275,6 +314,15 @@ class TestPlugin(Star):
         ):
             replies = [r async for r in client.invoke(name, make_event(), **kwargs)]
             assert [r.message.text for r in replies] == [expected]
+        event = make_event()
+        with patch.object(client, "_send", wraps=client._send) as send:
+            assert [r async for r in client.invoke("quiet", event)] == [None]
+        # A coroutine returning None needs only the invocation, with no ACK.
+        send.assert_awaited_once()
+        request = send.await_args.args[0]
+        assert request.method == "invoke"
+        assert set(request.params) == {"handler_id", "args", "kwargs"}
+        assert event.get_extra("seen") is True
     finally:
         await client.close()
 
