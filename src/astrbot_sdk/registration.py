@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Any
+from typing import Any, get_args
 
 from .errors import (
     DuplicateHandlerID,
@@ -14,6 +14,7 @@ from .errors import (
     InvalidPluginDefinition,
 )
 from .events import MessageEvent, MessageType, SenderRole
+from .llm import Batching
 
 _HANDLER_SPEC_ATTR = "__astrbot_handler_spec__"
 _HANDLER_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -26,6 +27,7 @@ class HandlerKind(StrEnum):
     UI_ACTION = "ui_action"
     TOOL = "tool"
     HOOK_LLM_REQUEST = "hook.llm_request"
+    HOOK_LLM_CHUNK = "hook.llm_chunk"
     HOOK_LLM_RESPONSE = "hook.llm_response"
     HOOK_TOOL_CALL = "hook.tool_call"
     HOOK_TOOL_RESULT = "hook.tool_result"
@@ -45,6 +47,7 @@ class HandlerKind(StrEnum):
 _LLM_HOOK_STAGES = frozenset(
     {
         "llm_request",
+        "llm_chunk",
         "llm_response",
         "tool_call",
         "tool_result",
@@ -58,6 +61,7 @@ _PLUGIN_HOOK_STAGES = frozenset({"plugin_loaded", "plugin_unloaded"})
 _HOOK_KINDS = frozenset(
     {
         HandlerKind.HOOK_LLM_REQUEST,
+        HandlerKind.HOOK_LLM_CHUNK,
         HandlerKind.HOOK_LLM_RESPONSE,
         HandlerKind.HOOK_TOOL_CALL,
         HandlerKind.HOOK_TOOL_RESULT,
@@ -96,6 +100,7 @@ class HandlerSpec:
     regex: str | None = None
     regex_flags: int = 0
     action_id: str | None = None
+    batching: Batching | None = None
     _command_signature: _CommandSignature | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
@@ -362,6 +367,7 @@ def _hook_spec(
     priority: int,
     id: str | None,
     description: str | None,
+    batching: Batching | None = None,
 ) -> HandlerSpec:
     _validate_handler_id(id)
     return HandlerSpec(
@@ -369,6 +375,7 @@ def _hook_spec(
         id=id,
         description=description,
         priority=priority,
+        batching=batching,
     )
 
 
@@ -390,6 +397,42 @@ class _HooksNamespace:
         """Hook before an LLM request is sent."""
         spec = _hook_spec(
             HandlerKind.HOOK_LLM_REQUEST,
+            priority=priority,
+            id=id,
+            description=description,
+        )
+        return lambda handler: _attach_handler_spec(handler, spec)
+
+    def llm_chunk[HandlerT: Callable[..., Any]](
+        self,
+        *,
+        batching: Batching = "moderate",
+        priority: int = 0,
+        id: str | None = None,
+        description: str | None = None,
+    ) -> Callable[[HandlerT], HandlerT]:
+        """Observe read-only text and reasoning deltas during model streaming.
+
+        Args:
+            batching: Host batching profile for this observer. Light favors
+                latency and heavy reduces the number of callbacks.
+            priority: Handler priority.
+            id: Optional handler identifier.
+            description: Optional handler description.
+
+        Returns:
+            A decorator for a streaming observer.
+
+        Raises:
+            InvalidPluginDefinition: The handler ID or batching profile is invalid.
+        """
+        if batching not in get_args(Batching):
+            raise InvalidPluginDefinition(
+                f"batching must be one of {get_args(Batching)}"
+            )
+        spec = _hook_spec(
+            HandlerKind.HOOK_LLM_CHUNK,
+            batching=batching,
             priority=priority,
             id=id,
             description=description,

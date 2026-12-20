@@ -469,7 +469,7 @@ class PluginClient:
                 "stage": stage,
                 "payload": encode_value(dict(payload), allow_unknown=True),
             },
-            event=event,
+            event=None if stage == "llm_chunk" else event,
         )
         return decode_value(result)
 

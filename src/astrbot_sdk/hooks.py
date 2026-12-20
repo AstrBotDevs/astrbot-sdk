@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from .context import PluginContext
 
 llm_request = _decorators.llm_request
+llm_chunk = _decorators.llm_chunk
 llm_response = _decorators.llm_response
 before_tool_call = _decorators.before_tool_call
 after_tool_call = _decorators.after_tool_call

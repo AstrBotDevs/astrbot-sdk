@@ -7,8 +7,14 @@ from typing import Any
 
 import pytest
 
+from astrbot_sdk import hooks
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
 from astrbot_sdk.conversations import Message
+from astrbot_sdk.errors import (
+    InvalidPluginDefinition,
+    InvalidRequest,
+    RemotePluginError,
+)
 from astrbot_sdk.llm import ChatChunk, ChatResponse, ProviderInfo, ProviderKind
 from astrbot_sdk.runtime import StdioPluginClient
 from tests.test_conversations import make_context, make_event, write_plugin
@@ -56,6 +62,13 @@ async def test_llm_service_routes_operations() -> None:
     assert calls[2][1]["tools"] == ("weather",)
 
 
+def test_unknown_batching_fails_before_registration_or_rpc() -> None:
+    with pytest.raises(InvalidPluginDefinition, match="batching"):
+        hooks.llm_chunk(batching="unknown")
+    with pytest.raises(InvalidRequest, match="batching"):
+        make_context().llm.stream("hello", batching="unknown")
+
+
 @pytest.mark.asyncio
 async def test_stdio_end_to_end_llm_generate_and_stream(tmp_path: Path) -> None:
     plugin_root = tmp_path / "llm_e2e"
@@ -74,7 +87,8 @@ class TestPlugin(Star):
     @on.command("flow")
     async def flow(self, event: MessageEvent, question: str):
         chunks = []
-        async with aclosing(self.context.llm.stream(question)) as stream:
+        options = {"batching": "heavy"} if question == "full" else {}
+        async with aclosing(self.context.llm.stream(question, **options)) as stream:
             async for chunk in stream:
                 chunks.append(chunk.delta)
                 if question == "early" or (question == "two" and len(chunks) == 2):
@@ -92,9 +106,12 @@ class TestPlugin(Star):
         if operation == "generate":
             return {"response": ChatResponse(content="one-shot")}
         if operation == "generate_stream":
+            question = payload["messages"][0].content
+            assert payload["batching"] == (
+                "heavy" if question == "full" else "moderate"
+            )
 
             async def gen():
-                question = payload["messages"][0].content
                 try:
                     yield ChatChunk(delta="hel")
                     if question == "cancel":
@@ -145,6 +162,64 @@ class TestPlugin(Star):
         assert await client.ping()
         assert not client._capability_stream_acks
         assert not client._peer._inbound
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_llm_chunk_observer_is_read_only_and_closes_failed_stream(tmp_path: Path):
+    root = tmp_path / "chunk_observer"
+    write_plugin(
+        root,
+        """
+from astrbot_sdk import Star, hooks
+
+class TestPlugin(Star):
+    @hooks.llm_chunk(batching="light")
+    async def watch(self, event, chunk):
+        event.set_extra("local", True)
+        self.seen = getattr(self, "seen", "") + (chunk.reasoning_delta or chunk.delta)
+
+    @hooks.llm_chunk()
+    async def invalid(self, chunk):
+        assert self.seen == "thinkanswer"
+        return chunk
+""",
+        required_capabilities=("llm.observe",),
+    )
+    closed = asyncio.Event()
+
+    async def chunks():
+        try:
+            yield ChatChunk("", "think")
+            yield ChatChunk("answer")
+        finally:
+            closed.set()
+
+    async def host(grant, operation, payload):
+        assert (grant.id, operation) == ("llm.observe", "stream_chunks")
+        assert payload == {"stream_id": "s"}
+        return chunks()
+
+    client = StdioPluginClient(root, capability_handler=host)
+    try:
+        handshake = await client.start(
+            granted_capabilities=CapabilitySet.from_ids("llm.observe")
+        )
+        assert {h.id: h.details for h in handshake.handlers} == {
+            "watch": {"stage": "llm_chunk", "batching": "light"},
+            "invalid": {"stage": "llm_chunk", "batching": "moderate"},
+        }
+        event = make_event()
+        result = await client.invoke_hook(
+            "watch", event, "llm_chunk", {"stream_id": "s"}
+        )
+        assert result["writes"] == [] and not event._extra_writes
+        closed.clear()
+        with pytest.raises(RemotePluginError, match="must return None"):
+            await client.invoke_hook("invalid", event, "llm_chunk", {"stream_id": "s"})
+        await asyncio.wait_for(closed.wait(), timeout=2)
+        assert await client.ping() and not client._capability_stream_acks
     finally:
         await client.close()
 

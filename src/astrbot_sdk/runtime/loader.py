@@ -9,6 +9,7 @@ import logging
 import os
 import sys
 from collections.abc import AsyncGenerator, Callable, Mapping
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -438,9 +439,8 @@ class LoadedPlugin:
     ) -> dict[str, Any]:
         """Invoke one Pipeline hook handler.
 
-        The stage DTO is rebuilt as a tracked object; the handler mutates it
-        and optionally returns a Decision. Recorded write operations are
-        returned for the Host to apply.
+        A streaming observer receives one callback per chunk within the same
+        event scope. Other hooks receive one stage snapshot.
 
         Args:
             handler_id: Registered hook handler ID.
@@ -451,6 +451,7 @@ class LoadedPlugin:
             Write operations to apply after successful execution.
         """
         from ..hooks import HookDTO, LLMRequest, build_stage_dto
+        from ..llm import ChatChunk
         from ..registration import _HOOK_KINDS
 
         registration = self.get_handler(handler_id)
@@ -461,20 +462,13 @@ class LoadedPlugin:
             )
         stage = kind.value.removeprefix("hook.")
         ctx = self.instance.context
-        dto = build_stage_dto(stage, stage_payload, context=ctx)
-
         parameters = list(inspect.signature(registration.handler).parameters.values())
-        args: list[Any] = []
-        if parameters and _is_event_parameter(parameters[0]):
-            args.append(event)
-            parameters = parameters[1:]
-        if parameters and dto is not None:
-            args.append(dto)
+        args = (event,) if parameters and _is_event_parameter(parameters[0]) else ()
+        takes_dto = len(parameters) > len(args)
 
-        umo_token = ctx._bind_ambient_umo(event.umo if event is not None else None)
-        event_token = ctx._bind_ambient_event(event)
-        try:
-            outcome = registration.handler(*args)
+        async def invoke(value: Any) -> None:
+            call_args = (*args, value) if takes_dto and value is not None else args
+            outcome = registration.handler(*call_args)
             if inspect.isasyncgen(outcome):
                 await outcome.aclose()
                 raise InvalidHandlerResult("hook handler cannot yield results")
@@ -487,6 +481,26 @@ class LoadedPlugin:
                 raise InvalidHandlerResult(
                     f"hook handler {handler_id!r} must return None"
                 )
+
+        dto = None
+        umo_token = ctx._bind_ambient_umo(event.umo if event is not None else None)
+        event_token = ctx._bind_ambient_event(event)
+        try:
+            if kind is HandlerKind.HOOK_LLM_CHUNK:
+                stream_id = stage_payload.get("stream_id")
+                if not isinstance(stream_id, str) or not stream_id:
+                    raise InvalidRequest("llm_chunk requires a stream ID")
+                stream = ctx._invoke_capability_stream(
+                    "llm.observe", "stream_chunks", {"stream_id": stream_id}
+                )
+                async with aclosing(stream):
+                    async for chunk in stream:
+                        if not isinstance(chunk, ChatChunk):
+                            raise InvalidRequest("expected a ChatChunk from the Host")
+                        await invoke(chunk)
+            else:
+                dto = build_stage_dto(stage, stage_payload, context=ctx)
+                await invoke(dto)
         finally:
             ctx._reset_ambient_event(event_token)
             ctx._reset_ambient_umo(umo_token)

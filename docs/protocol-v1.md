@@ -55,12 +55,13 @@ ASCII 字母或数字组成。Core 的调用记录、Trace 和 Runner 的调试�
 关联同一次调用。这个字段不进入插件参数，也不参与路由、鉴权或帧匹配。
 
 处理器生成器和流式能力调用通过 `yield` 逐项传递数据，消费者继续读取时发送对应序号的 `ack`。
-Host 单独发送首帧。以下两种调用中，Runner 默认在 `capability.invoke` 的 `params` 中
+Host 单独发送首帧。以下调用中，Runner 默认在 `capability.invoke` 的 `params` 中
 声明 `pipelined: true`，Host 收到首帧确认后才允许多帧在途。
 
 | 调用 | 首帧确认后 | 第二帧及后续确认后 |
 | --- | --- | --- |
 | 模型输出 `llm.generate / generate_stream` | 8 帧，32 KiB | 8 帧，32 KiB |
+| 观察模型输出 `llm.observe / stream_chunks` | 8 帧，32 KiB | 8 帧，32 KiB |
 | Agent 事件 `agent.run / events` | 16 帧，32 KiB | 128 帧，256 KiB |
 
 未确认帧的数量或总大小达到任一阈值时，Host 暂停读取。最后一帧可越过字节阈值，
@@ -147,6 +148,15 @@ Runner 用 `llm.observe` 按需读取此请求，两个操作均需传入 `reque
 
 Hook 正常结束后，Runner 通过 `writes` 按顺序返回 `llm.modify` 操作。
 `set_provider` 带 `provider_id` 和 `model`，其余操作 `set_model`、`set_prompt`、`append_user_content`、`append_context` 均带 `value`。追加内容和消息分别使用协议中的内容段和 `Message` 编码。
+
+### LLM 流式输出 Hook
+
+Runner 在 `hook.llm_chunk` 的注册信息中发送 `details.batching`，直接调用 `llm.generate / generate_stream` 时发送 `input.batching`。两个字段均可取 `light`、`moderate`（默认）或 `heavy`。Host 按[所选档位](./plugin-api-v1.md#观察模型流式输出)合并相邻增量，Runner 收到后直接交付，不再等待。流控窗口保持不变。
+
+Host 对每个观察者调用一次 `invoke_hook`，阶段为 `llm_chunk`，事件快照随调用发送一次。
+Runner 使用载荷中的 `stream_id` 发起 `llm.observe` 的 `stream_chunks` 调用，
+依次将每个 `ChatChunk` 交给插件处理。回调返回 `None`，Runner 不回写事件附加字段或模型修改。
+回调失败或取消时，Runner 关闭本次观察流。
 
 ## Runner 调用 Host
 
