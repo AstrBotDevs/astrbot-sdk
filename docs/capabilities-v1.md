@@ -113,6 +113,7 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | `speech.transcribe` | 调用 STT Provider |
 | `speech.synthesize` | 调用 TTS Provider |
 | `llm.tool.register` | 向 AstrBot Agent 注册当前插件提供的 Tool |
+| `skill.provide` | 允许 Host 读取插件随附的 [Skill 目录](./protocol-v1.md#插件资源)，供 Agent 使用 |
 | `llm.observe` | 只读观察模型请求、流式输出、完整响应、Agent 和 Tool 调用 |
 | `llm.modify` | 读取并修改 LLM request、response、Tool call 或 Tool result |
 

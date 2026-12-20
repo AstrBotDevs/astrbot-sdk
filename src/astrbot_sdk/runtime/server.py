@@ -5,6 +5,7 @@ import contextlib
 import inspect
 import uuid
 from collections.abc import AsyncIterator, Mapping
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,7 @@ from ..registration import (
     HandlerRegistration,
     _is_message_event_annotation,
 )
+from ..resources import scan_skills
 from ..results import Propagation
 from ..tools import tool_params_schema
 from .compatibility import check_sdk_version
@@ -215,7 +217,9 @@ class PluginServer:
                         acknowledgements: asyncio.Queue[int] = asyncio.Queue()
                         task = asyncio.create_task(
                             self._run_stream_invocation(frame, acknowledgements)
-                            if any(key in frame.params for key in ("web", "views"))
+                            if any(
+                                key in frame.params for key in ("web", "views", "skill")
+                            )
                             else self._run_invocation(frame, acknowledgements)
                         )
                         self._invocations[frame.id] = (task, acknowledgements)
@@ -479,6 +483,16 @@ class PluginServer:
                 )
 
             handshake_ctx = loaded.instance.context
+            skills = ()
+            if (
+                frame.params.get("remote") is True
+                and "skill.provide" in handshake_ctx.capabilities
+            ):
+                sources = {}
+                skills = await asyncio.to_thread(
+                    scan_skills, self.plugin_root, loaded.metadata.name, sources=sources
+                )
+                loaded.skill_sources = sources
             return {
                 "protocol_version": PROTOCOL_VERSION,
                 "sdk_version": __version__,
@@ -489,6 +503,7 @@ class PluginServer:
                     "schema_version": loaded.metadata.schema_version,
                 },
                 "handlers": handlers,
+                "skills": [asdict(skill) for skill in skills],
                 "web_routes": [
                     {
                         "route": route.route,
@@ -534,7 +549,7 @@ class PluginServer:
         frame: RequestFrame,
         acknowledgements: asyncio.Queue[int],
     ) -> None:
-        """Stream web responses or view files with backpressure.
+        """Stream web responses or plugin resources with backpressure.
 
         Every yielded item (response info and each body chunk) is
         acknowledged by the Host before the next is produced, so slow
@@ -554,7 +569,17 @@ class PluginServer:
                     operation,
                     str(page) if page is not None else None,
                     str(path) if path is not None else None,
+                    digests=views_params.get("digests") is True,
                 )
+            elif "skill" in frame.params:
+                skill = frame.params["skill"]
+                if (
+                    not isinstance(skill, Mapping)
+                    or not isinstance(skill.get("name"), str)
+                    or not isinstance(skill.get("path"), str)
+                ):
+                    raise InvalidRequest("Skill read requires name and path")
+                stream = self.loaded_plugin.invoke_skill(skill["name"], skill["path"])
             else:
                 from ..web import WebRequestInfo
 

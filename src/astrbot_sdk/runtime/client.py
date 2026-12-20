@@ -43,6 +43,7 @@ from ..protocol import (
     encode_value,
 )
 from ..registration import HandlerKind
+from ..resources import SkillSpec, parse_skills
 from ..results import EventResult, Propagation
 from ..tools import ToolCallContext
 from .compatibility import check_sdk_version
@@ -87,6 +88,7 @@ class PluginHandshake:
     web_routes: tuple[dict[str, Any], ...] = ()
     services: tuple[tuple[str, list[str]], ...] = ()
     components: tuple[list[dict[str, str]], ...] = ()
+    skills: tuple[SkillSpec, ...] = field(default=(), compare=False)
 
 
 class PluginClient:
@@ -187,6 +189,7 @@ class PluginClient:
                         "protocol_versions": [PROTOCOL_VERSION],
                         "sdk_versions": self.sdk_versions,
                         "astrbot_version": self.astrbot_version,
+                        "remote": self.plugin_root is None,
                         "config": encode_value(config),
                         "capabilities": [
                             {
@@ -205,9 +208,11 @@ class PluginClient:
                     "plugin Runner did not finish initialization within "
                     f"{self.start_timeout:g}s (slow plugin import or initialize)"
                 ) from exc
-            handshake = self._parse_handshake(result)
-            self.handshake = handshake
-            return handshake
+            if isinstance(result, Mapping) and result.get("skills"):
+                self.handshake = await asyncio.to_thread(self._parse_handshake, result)
+            else:
+                self.handshake = self._parse_handshake(result)
+            return self.handshake
         except (Exception, asyncio.CancelledError):
             await self.close()
             raise
@@ -397,24 +402,47 @@ class PluginClient:
                 with contextlib.suppress(HostUnavailable):
                     await self._send(CancelFrame(id=invocation_id))
 
-    async def invoke_views(
+    def invoke_views(
         self,
         operation: str,
         page: str | None = None,
         path: str | None = None,
+        *,
+        digests: bool = False,
     ) -> AsyncGenerator[dict[str, Any], None]:
-        """Fetch the views manifest or stream one view file's content."""
+        """Fetch the View manifest or stream one View file.
+
+        Args:
+            operation: One of manifest, read or icon.
+            page: Page name for read or icon.
+            path: File path within a page or a declared plugin icon.
+            digests: Include file digests and icons in the manifest.
+
+        Returns:
+            An acknowledged stream of manifest or file data.
+        """
         params: dict[str, Any] = {"operation": operation}
         if page is not None:
             params["page"] = page
         if path is not None:
             params["path"] = path
-        async for item in self._invoke_stream(
-            {
-                "views": params,
-            },
-        ):
-            yield item
+        if digests:
+            params["digests"] = True
+        return self._invoke_stream({"views": params})
+
+    def invoke_skill(
+        self, name: str, path: str
+    ) -> AsyncGenerator[dict[str, Any], None]:
+        """Stream one file listed in the remote Skill handshake.
+
+        Args:
+            name: Skill name from the handshake.
+            path: Relative path within the Skill.
+
+        Returns:
+            Response metadata followed by acknowledged file chunks.
+        """
+        return self._invoke_stream({"skill": {"name": name, "path": path}})
 
     async def invoke_tool(
         self,
@@ -808,6 +836,13 @@ class PluginClient:
         except ValueError as exc:
             raise InvalidRequest("handler kind is unsupported") from exc
 
+        raw_skills = result.get("skills", [])
+        if raw_skills and (
+            self.plugin_root is not None
+            or "skill.provide" not in self._granted_capabilities
+            or "skill.provide" not in raw_capabilities
+        ):
+            raise InvalidRequest("Runner advertised unauthorized Skills")
         return PluginHandshake(
             protocol_version=protocol_version,
             sdk_version=sdk_version,
@@ -820,6 +855,7 @@ class PluginClient:
             web_routes=tuple(dict(item) for item in web_routes),
             services=tuple(result.get("services", {}).items()),
             components=tuple(result.get("components", ())),
+            skills=parse_skills(raw_skills),
         )
 
     async def _send(

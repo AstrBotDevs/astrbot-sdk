@@ -198,7 +198,9 @@ class FileTicket:
 class FileChunks(AsyncIterator[bytes]):
     """Keep a file source available until its consumer selects a transport."""
 
-    def __init__(self, source: Path | bytes, chunk_size: int = 512 * 1024) -> None:
+    def __init__(
+        self, source: Path | bytes | BinaryIO, chunk_size: int = 512 * 1024
+    ) -> None:
         self._source = source
         self._chunks = self._read(source, chunk_size)
 
@@ -206,12 +208,14 @@ class FileChunks(AsyncIterator[bytes]):
         return await anext(self._chunks)
 
     @staticmethod
-    async def _read(source: Path | bytes, size: int) -> AsyncIterator[bytes]:
+    async def _read(source: Path | bytes | BinaryIO, size: int) -> AsyncIterator[bytes]:
         if isinstance(source, bytes):
             for pos in range(0, len(source), size):
                 yield source[pos : pos + size]
             return
-        with await asyncio.to_thread(source.open, "rb") as file:
+        if isinstance(source, Path):
+            source = await asyncio.to_thread(source.open, "rb")
+        with source as file:
             while chunk := await asyncio.to_thread(file.read, size):
                 yield chunk
 

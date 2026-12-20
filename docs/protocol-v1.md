@@ -220,6 +220,50 @@ Host                         Runner
  | --------------------------> |
 ```
 
+## 插件资源
+
+Host 能直接读取插件目录时，`PluginClient` 在初始化时发送 `remote=false`。
+Runner 启动时不扫描 Skill 或 View。没有本地目录的 Host 发送 `remote=true`。
+旧 Host 未发送该字段时，Runner 按本地方式处理。
+
+### Skill
+
+在 `metadata.yaml` 的 `capabilities.required` 或 `capabilities.optional` 中声明
+`id: skill.provide`。仅当远端插件声明且获得这项授权后，Runner 才在初始化响应的
+`skills` 数组中公布文件清单。未提供该字段视为空数组。重连时重新获取清单。
+
+- 每个 Skill 使用 `skills/<name>/SKILL.md`。若存在 `skills/SKILL.md`，
+  整个 `skills/` 目录作为一个 Skill，使用插件的 `metadata.name`。兼容小写 `skill.md`。
+- 名称最多 64 个字符，允许字母、数字、下划线、连字符和点，首尾不能是点。
+  Runner 从入口文件前 64 KiB 的 YAML 头中提取 `description` 字符串，
+  去掉反引号、合并空白并限制为单行 1024 个 Unicode 字符。缺少有效描述时使用空字符串。
+- 每个 Skill 描述符包含 `name`、`description`、`size`、`digest` 和 `files`。
+  `size` 为全部文件的字节数之和。每个文件包含相对路径 `path`、字节数 `size`
+  和文件原始内容的 `digest`。摘要写作 `sha256:` 加 64 个小写十六进制字符。
+- 目录摘要的输入是按路径排序的 `[[path, size, digest], ...]`，
+  使用无多余空格的 UTF-8 JSON 编码，保留非 ASCII 字符。
+- 每个插件最多 64 个 Skill，单个最大 32 MiB，合计最大 128 MiB。
+  完整的 `skills` 数组按上述 JSON 编码后最多 128 KiB。
+
+Host 通过 `client.invoke_skill(name, path)` 读取清单中的单个文件。
+对应的 `invoke` 参数为 `{"skill":{"name":"demo","path":"SKILL.md"}}`。
+Runner 先发送含 `size` 和 `content_type` 的 `info`，随后按 `chunk` 分块发送文件。
+每一帧都等待确认，取消时沿用现有流协议。
+
+### View
+
+Host 请求 `client.invoke_views("manifest", digests=True)` 时，
+Runner 才为页面文件计算摘要。在原有的 `info.pages[].files[]` 条目中增加
+`digest`，并在 `info.icons` 中按页面名称列出声明的图标描述符。
+页面文件路径相对页面根目录，图标路径相对插件根目录。
+图标支持 PNG、WebP 和 SVG，最大 512 KiB。页面文件最大 32 MiB，
+页面文件和图标按摘要去重后合计最多 256 MiB。页面文件和图标合计最多 8192 个，
+包含翻译的完整 View 清单最多 4 MiB。省略 `digests` 时保留原有清单格式。
+
+使用 `read` 或 `icon` 操作按需读取文件。Host 应在使用远端文件前核对大小和摘要。
+Skill 与 View 都使用以 `/` 分隔的相对路径，拒绝路径穿越、符号链接、
+Windows 保留名称以及大小写或 Unicode 规范化后冲突的路径。
+
 ## 本地文件传输
 
 Host 启动本地 Runner 时可以通过 `ASTRBOT_SDK_TRANSFER_DIR` 指定本次进程独有的交换目录。
