@@ -131,10 +131,15 @@ await storage.set("last_seen", None)
 assert await storage.has("last_seen")  # 已经写入 None 的键仍存在
 last_seen = await storage.get("last_seen", "unknown")  # 只有键不存在时才返回默认值
 keys = await storage.keys()  # 按键名升序排列
-entries = await storage.items()  # 同样按键名升序排列的 (key, value) 元组列表
+async for key, value in storage.iter_items():
+    print(key, value)
 total = await storage.count()
 await storage.delete("last_seen")
 ```
+
+`storage.iter_items()` 按键名升序分批读取，提前退出循环时不会请求下一页。
+如果需要原来 `await storage.items()` 返回的元组列表，可以写成
+`entries = [item async for item in storage.iter_items()]`。
 
 `await storage.clear()` 会清空当前插件所有会话的 KV 数据，保留插件配置和 `data_dir` 下的文件。
 
