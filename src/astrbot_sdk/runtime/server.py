@@ -695,6 +695,8 @@ class PluginServer:
         Agent stream can also receive a bounded window of pending events.
         """
         replay = capability_id == "agent.run" and operation == "events"
+        if replay:
+            payload = {**payload, "batch_deltas": True}
         params = {
             "capability": capability_id,
             "operation": operation,
@@ -726,7 +728,12 @@ class PluginServer:
                         raise InvalidRequest(
                             "capability stream yield sequence does not match"
                         )
-                    yield decode_value(frame.result)
+                    if replay and isinstance(frame.result, list):
+                        # A batch is acknowledged only after its last event is read.
+                        for event in frame.result:
+                            yield decode_value(event)
+                    else:
+                        yield decode_value(frame.result)
                     await self._send(
                         AckFrame(id=stream_id, sequence=frame.sequence),
                     )
