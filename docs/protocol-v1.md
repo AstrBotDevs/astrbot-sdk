@@ -151,6 +151,8 @@ Hook 正常结束后，Runner 通过 `writes` 按顺序返回 `llm.modify` 操�
 
 ### LLM 流式输出 Hook
 
+Runner 在 `hook.llm_chunk` 的注册信息中发送 `details.batching`，直接调用 `llm.generate / generate_stream` 时发送 `input.batching`。两个字段均可取 `light`、`moderate`（默认）或 `heavy`。Host 按[所选档位](./plugin-api-v1.md#观察模型流式输出)合并相邻增量，Runner 收到后直接交付，不再等待。流控窗口保持不变。
+
 Host 对每个观察者调用一次 `invoke_hook`，阶段为 `llm_chunk`，事件快照随调用发送一次。
 Runner 使用载荷中的 `stream_id` 发起 `llm.observe` 的 `stream_chunks` 调用，
 依次将每个 `ChatChunk` 交给插件处理。回调返回 `None`，Runner 不回写事件附加字段或模型修改。

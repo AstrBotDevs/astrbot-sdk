@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from .assets import AssetRef
 from .conversations import Message
@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from .context import PluginContext
 
 _GENERATE_CAPABILITY = "llm.generate"
+
+Batching = Literal["light", "moderate", "heavy"]
 
 
 class ProviderKind(StrEnum):
@@ -384,6 +386,7 @@ class LLMService:
         umo: UMO | None = None,
         provider_id: str | None = None,
         system_prompt: str | None = None,
+        batching: Batching = "moderate",
     ) -> AsyncIterator[ChatChunk]:
         """Stream one chat completion chunk by chunk.
 
@@ -392,7 +395,24 @@ class LLMService:
         After the first chunk, requesting another lets the Host read up to
         seven chunks ahead. Use contextlib.aclosing to close the provider
         stream promptly when breaking out of the loop.
+
+        Args:
+            input: Current user input or messages.
+            messages: Conversation history preceding the input.
+            umo: Session for provider selection.
+            provider_id: Explicit chat provider instance.
+            system_prompt: Optional system instruction.
+            batching: Host batching profile. Light favors latency and heavy
+                reduces the number of chunks.
+
+        Returns:
+            An asynchronous iterator of ordered output increments.
+
+        Raises:
+            InvalidRequest: The input or batching profile is invalid.
         """
+        if batching not in get_args(Batching):
+            raise InvalidRequest(f"batching must be one of {get_args(Batching)}")
         history = list(messages)
         if isinstance(input, str):
             if input:
@@ -403,6 +423,7 @@ class LLMService:
             )
         payload = {
             "messages": history,
+            "batching": batching,
             "system_prompt": system_prompt,
             "provider_id": provider_id,
             "umo": umo if umo is not None else self._ctx._ambient_umo(),

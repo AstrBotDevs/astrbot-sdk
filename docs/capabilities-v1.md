@@ -370,6 +370,7 @@ class LLMService:
         umo: UMO | None = None,
         provider_id: str | None = None,
         system_prompt: str | None = None,
+        batching: Batching = "moderate",
     ) -> AsyncIterator[ChatChunk]: ...
 
     async def run_agent(self, request: AgentRequest) -> AgentResponse: ...
@@ -386,7 +387,7 @@ SDK 将 `input` 追加在历史之后。非空字符串输入会转换成一条�
 `ChatResponse.tool_calls` 中每项含调用 ID、工具名、参数及可选的 Provider 附加数据。
 插件可以自行执行工具，再通过后续请求的 `messages` 传入助手的工具调用和对应结果。
 
-`ctx.llm.stream()` 按顺序返回 `ChatChunk`。Host 立即转发首段，后续可能[合并相邻的正文或推理增量](./plugin-api-v1.md#观察模型流式输出)。请分别累加 `delta` 和 `reasoning_delta`，不要依赖分片边界。
+`ctx.llm.stream()` 按顺序返回 `ChatChunk`。Host 立即转发首段，后续按 [`batching` 档位](./plugin-api-v1.md#观察模型流式输出)合并相邻的正文或推理增量。例如，`ctx.llm.stream("你好", batching="heavy")` 可减少传输次数。请分别累加 `delta` 和 `reasoning_delta`，不要依赖分片边界。
 
 `current_provider` 和 `list_providers` 使用 `llm.generate` 权限，返回只读的 `ProviderInfo`。
 Host 从本地配置、模型元数据缓存和 Embedding Provider 的 `get_dim()` 读取以下信息。

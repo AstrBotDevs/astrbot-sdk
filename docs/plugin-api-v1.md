@@ -380,14 +380,22 @@ async def shutdown(self, event: ShutdownEvent) -> None:
 非流式请求和插件直接调用 `ctx.llm.stream()` 不会触发此 Hook。流结束时不会再发送一次完整回复。
 请尽快返回，避免拖慢输出。只需要完整响应时可使用 `@hooks.llm_response()`。
 
-`@hooks.llm_chunk()` 和 `ctx.llm.stream()` 都会立即转发首段。此后 Host 可在 20 ms 的窗口内合并相邻的同类增量，每次最多合并 3 段正文或 5 段推理。切换类型或正常结束时会发出剩余内容。请按顺序处理内容，避免依赖分片的数量或边界。
+`@hooks.llm_chunk()` 和 `ctx.llm.stream()` 都接受关键字参数 `batching`，默认值为 `"moderate"`。需要尽快显示输出时可选 `"light"`，希望减少回调或传输次数时可选 `"heavy"`。每个观察者和每次调用可独立选择。
+
+| `batching` | 每批正文上限 | 每批推理上限 | 合并窗口 |
+| --- | ---: | ---: | ---: |
+| `"light"` | 3 段 | 5 段 | 25 ms |
+| `"moderate"`（默认） | 9 段 | 15 段 | 60 ms |
+| `"heavy"` | 30 段 | 50 段 | 200 ms |
+
+Host 立即转发首段，随后只合并相邻的同类增量。达到段数上限、窗口到期、切换类型或正常结束时，Host 发出已缓冲的内容。单段超过 1,024 个字符时直接转发。请按顺序处理内容，避免依赖分片的数量或边界。
 
 ```python
 from astrbot_sdk import hooks
 from astrbot_sdk.llm import ChatChunk
 
 
-@hooks.llm_chunk()
+@hooks.llm_chunk(batching="light")
 async def observe(self, chunk: ChatChunk) -> None:
     if chunk.delta:
         self.context.logger.debug("Received %d text characters", len(chunk.delta))

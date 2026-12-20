@@ -437,6 +437,8 @@ class PluginServer:
                     details = {
                         "stage": spec.kind.value.removeprefix("hook."),
                     }
+                    if spec.kind is HandlerKind.HOOK_LLM_CHUNK:
+                        details["batching"] = spec.batching
                 elif spec.kind is HandlerKind.TOOL:
                     details = {
                         "name": spec.tool_name,
