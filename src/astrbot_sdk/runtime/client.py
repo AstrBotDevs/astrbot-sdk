@@ -683,6 +683,7 @@ class PluginClient:
         self._capability_stream_acks[request_id] = ack_queue
         sequence = 0
         window = 1
+        byte_limit = 32 * 1024
         pending: deque[int] = deque()
         outstanding = 0
         finished = False
@@ -704,7 +705,7 @@ class PluginClient:
                 # An unusually large message may cross the byte watermark.
                 # No further reads are allowed until it drains.
                 while pending and (
-                    finished or len(pending) >= window or outstanding >= 256 * 1024
+                    finished or len(pending) >= window or outstanding >= byte_limit
                 ):
                     acked = await ack_queue.get()
                     if isinstance(acked, Exception):
@@ -715,8 +716,11 @@ class PluginClient:
                         )
                     outstanding -= pending.popleft()
                     if replay:
-                        # A reader taking just the first event never starts a burst.
-                        window = 128
+                        # Limit speculative work until the reader consumes a batch.
+                        if acked == 1:
+                            window = 16
+                        else:
+                            window, byte_limit = 128, 256 * 1024
             return None
         finally:
             self._capability_stream_acks.pop(request_id, None)

@@ -11,15 +11,16 @@ from astrbot_sdk.runtime.client import PluginClient
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("capability", "operation", "size", "window"),
+    ("capability", "operation", "size", "initial", "window"),
     [
-        ("llm.generate", "generate_stream", 1, 1),
-        ("agent.run", "events", 1, 128),
-        ("agent.run", "events", 128 * 1024, 2),
+        ("llm.generate", "generate_stream", 1, 1, 1),
+        ("agent.run", "events", 1, 16, 128),
+        ("agent.run", "events", 16 * 1024, 2, 16),
+        ("agent.run", "events", 128 * 1024, 1, 2),
     ],
 )
 async def test_replay_window_is_bounded_and_acknowledged(
-    monkeypatch, capability, operation, size, window
+    monkeypatch, capability, operation, size, initial, window
 ):
     sent = []
     first = asyncio.Event()
@@ -56,7 +57,8 @@ async def test_replay_window_is_bounded_and_acknowledged(
     for sequence in range(1, window + 3):
         acks.put_nowait(sequence)
         await asyncio.sleep(0)
-        assert len(sent) == min(window + 2, sequence + window)
+        limit = initial if sequence == 1 else window
+        assert len(sent) == min(window + 2, sequence + limit)
         assert task.done() == (sequence == window + 2)
     await task
     assert sent == list(range(1, window + 3))

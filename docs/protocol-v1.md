@@ -58,8 +58,9 @@ ASCII 字母或数字组成。Core 的调用记录、Trace 和 Runner 的调试�
 默认每次只允许一个未确认项，适用于模型生成、处理器副作用和按需读取的历史。
 
 Agent 运行本身独立于事件回放。Runner 调用 `agent.run` 的 `events` 操作时可在
-`capability.invoke` 的 `params` 中声明 `pipelined: true`。Host 收到首项确认后
-允许最多 128 个 `yield` 帧在途，未确认帧的总大小达到 256 KiB 时暂停发送。
+`capability.invoke` 的 `params` 中声明 `pipelined: true`。Host 单独发送首帧。
+收到第一帧确认后，最多允许 16 帧在途，未确认帧总大小达到 32 KiB 时暂停发送。
+收到第二帧确认后，上限提高到 128 帧和 256 KiB。两个阈值中任一达到即暂停发送。
 最后一帧可越过字节阈值，仍受单帧大小限制。每帧独立编号，完成前须收到全部确认。
 未启用窗口时逐帧等待确认。
 
