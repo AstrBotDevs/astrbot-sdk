@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
+from ..errors import InvalidRequest
 from ..protocol_registry import JSONValue
 
 if TYPE_CHECKING:
@@ -94,10 +96,34 @@ class PluginStorage:
         result = await self._ctx._invoke_capability(_STORAGE_CAPABILITY, "keys", {})
         return result["keys"]
 
-    async def items(self) -> list[tuple[str, JSONValue]]:
-        """Return a snapshot of this plugin's key-value pairs ordered by key."""
-        result = await self._ctx._invoke_capability(_STORAGE_CAPABILITY, "items", {})
-        return [(key, value) for key, value in result["items"]]
+    async def iter_items(self) -> AsyncIterator[tuple[str, JSONValue]]:
+        """Fetch this plugin's entries in ascending key order, one page at a time.
+
+        Yields:
+            A key and its stored JSON value.
+
+        Raises:
+            InvalidRequest: The Host returns an invalid or non-advancing cursor.
+        """
+        after = None
+        while True:
+            page = await self._ctx._invoke_capability(
+                _STORAGE_CAPABILITY, "iter_items", {"after": after}
+            )
+            if not page["items"]:
+                if page["has_more"]:
+                    raise InvalidRequest("empty storage page cannot advance the cursor")
+                return
+            cursor = page["items"][-1][0]
+            if not isinstance(cursor, str) or (after is not None and cursor <= after):
+                raise InvalidRequest("storage cursor did not advance")
+            for key, value in page["items"]:
+                yield key, value
+            if not page["has_more"]:
+                return
+            after = cursor
+            # Release the previous page and its last value before the next RPC.
+            del page, value
 
     async def count(self) -> int:
         """Return the number of keys belonging to this plugin."""

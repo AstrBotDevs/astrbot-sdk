@@ -10,7 +10,7 @@ import yaml
 
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
 from astrbot_sdk.context import PluginContext, PluginInfo, PluginRuntimeKind
-from astrbot_sdk.errors import CapabilityDenied, RemotePluginError
+from astrbot_sdk.errors import CapabilityDenied, InvalidRequest, RemotePluginError
 from astrbot_sdk.events import (
     UMO,
     IncomingMessage,
@@ -52,11 +52,14 @@ async def test_storage_routes_through_host_capability() -> None:
 
     async def invoker(capability: str, operation: str, payload: dict[str, Any]):
         calls.append((capability, operation, payload))
+        if operation == "iter_items":
+            if payload["after"] is None:
+                return {"items": [["answer", 41]], "has_more": True}
+            return {"items": [["empty", None]], "has_more": False}
         return {
             "get": {"value": 41},
             "has": {"exists": True},
             "keys": {"keys": ["answer", "empty"]},
-            "items": {"items": [["answer", 41], ["empty", None]]},
             "count": {"count": 2},
         }.get(operation, {})
 
@@ -68,7 +71,10 @@ async def test_storage_routes_through_host_capability() -> None:
     assert await ctx.storage.get("answer") == 41
     assert await ctx.storage.has("empty") is True
     assert await ctx.storage.keys() == ["answer", "empty"]
-    assert await ctx.storage.items() == [("answer", 41), ("empty", None)]
+    entries = ctx.storage.iter_items()
+    assert await anext(entries) == ("answer", 41)
+    assert calls[-1] == ("storage.kv", "iter_items", {"after": None})
+    assert [entry async for entry in entries] == [("empty", None)]
     assert await ctx.storage.count() == 2
     await ctx.storage.delete("answer")
     await ctx.storage.clear()
@@ -77,11 +83,26 @@ async def test_storage_routes_through_host_capability() -> None:
         ("storage.kv", "get", {"key": "answer", "default": None}),
         ("storage.kv", "has", {"key": "empty"}),
         ("storage.kv", "keys", {}),
-        ("storage.kv", "items", {}),
+        ("storage.kv", "iter_items", {"after": None}),
+        ("storage.kv", "iter_items", {"after": "answer"}),
         ("storage.kv", "count", {}),
         ("storage.kv", "delete", {"key": "answer"}),
         ("storage.kv", "clear", {}),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("next_items", [[], [["", 2]]], ids=["empty", "repeated"])
+async def test_storage_iterator_rejects_pages_that_cannot_advance(next_items) -> None:
+    async def invoker(capability, operation, payload):
+        items = [["", 1]] if payload["after"] is None else next_items
+        return {"items": items, "has_more": True}
+
+    ctx = make_context(grants=CapabilitySet.from_ids("storage.kv"), invoker=invoker)
+    entries = ctx.storage.iter_items()
+    assert await anext(entries) == ("", 1)
+    with pytest.raises(InvalidRequest, match="cursor"):
+        await anext(entries)
 
 
 @pytest.mark.asyncio
