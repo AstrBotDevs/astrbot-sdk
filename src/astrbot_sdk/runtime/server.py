@@ -698,6 +698,9 @@ class PluginServer:
         Requesting the next item acknowledges the previous one. Model chunks
         and Agent events can arrive within a bounded window after the first ACK.
         """
+        replay = (capability_id, operation) == ("agent.run", "events")
+        if replay:
+            payload = {**payload, "batch_deltas": True}
         params = {
             "capability": capability_id,
             "operation": operation,
@@ -729,7 +732,12 @@ class PluginServer:
                         raise InvalidRequest(
                             "capability stream yield sequence does not match"
                         )
-                    yield decode_value(frame.result)
+                    if replay and isinstance(frame.result, list):
+                        # Acknowledge a batch only after its last event is consumed.
+                        for event in frame.result:
+                            yield decode_value(event)
+                    else:
+                        yield decode_value(frame.result)
                     await self._send(
                         AckFrame(id=stream_id, sequence=frame.sequence),
                     )
