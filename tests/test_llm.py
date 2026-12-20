@@ -77,7 +77,7 @@ class TestPlugin(Star):
         async with aclosing(self.context.llm.stream(question)) as stream:
             async for chunk in stream:
                 chunks.append(chunk.delta)
-                if question == "early":
+                if question == "early" or (question == "two" and len(chunks) == 2):
                     break
         yield event.plain_result(f"streamed:{''.join(chunks)}")
 """,
@@ -86,6 +86,7 @@ class TestPlugin(Star):
 
     waiting = asyncio.Event()
     closed: asyncio.Queue[str] = asyncio.Queue()
+    read_ahead = []
 
     async def host_handler(grant: CapabilityGrant, operation: str, payload: Any):
         if operation == "generate":
@@ -100,6 +101,10 @@ class TestPlugin(Star):
                         waiting.set()
                         await asyncio.Event().wait()
                     yield ChatChunk(delta="lo!")
+                    if question == "two":
+                        for i in range(20):
+                            read_ahead.append(i)
+                            yield ChatChunk(delta=str(i))
                 finally:
                     closed.put_nowait(question)
 
@@ -118,12 +123,17 @@ class TestPlugin(Star):
         results = [r async for r in client.invoke("ask", make_event(), question="q1")]
         assert [r.message.text for r in results if r] == ["once:one-shot"]
 
-        for question, expected in (("full", "hello!"), ("early", "hel")):
+        for question, expected in (
+            ("full", "hello!"),
+            ("early", "hel"),
+            ("two", "hello!"),
+        ):
             stream = client.invoke("flow", make_event(), question=question)
             assert [r.message.text async for r in stream if r] == [
                 f"streamed:{expected}"
             ]
             assert await asyncio.wait_for(closed.get(), 2) == question
+        assert 1 <= len(read_ahead) <= 7
 
         stream = client.invoke("flow", make_event(), question="cancel")
         call = asyncio.create_task(anext(stream))

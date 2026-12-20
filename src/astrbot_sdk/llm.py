@@ -387,9 +387,9 @@ class LLMService:
     ) -> AsyncIterator[ChatChunk]:
         """Stream one chat completion chunk by chunk.
 
-        Same input shape as generate. Backpressure is flow-controlled: the
-        Host only produces the next chunk after the caller advances this
-        iterator.
+        After the first chunk, requesting another lets the Host read up to
+        seven chunks ahead. Use contextlib.aclosing to close the provider
+        stream promptly when breaking out of the loop.
         """
         history = list(messages)
         if isinstance(input, str):
