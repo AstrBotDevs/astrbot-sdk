@@ -147,15 +147,21 @@ class WebSocketTransport:
         from websockets.exceptions import ConnectionClosed, ConnectionClosedOK
 
         try:
-            message = await self._connection.recv()
+            message = await self._connection.recv(decode=False)
+            # Raw reads bypass WebSocket text validation. Validate non-ASCII
+            # frames without encoding a second copy of the original bytes.
+            if not message.isascii():
+                message.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            self._closed.set()
+            await self._connection.close(code=1007, reason="Invalid UTF-8")
+            raise self._connection.protocol.close_exc from exc
         except ConnectionClosedOK:
             self._closed.set()
             return None
         except ConnectionClosed:
             self._closed.set()
             raise
-        if isinstance(message, str):
-            return message.encode("utf-8")
         return message
 
     async def write(self, data: bytes) -> None:
@@ -163,7 +169,10 @@ class WebSocketTransport:
 
         try:
             async with self._write_lock:
-                await self._connection.send(data.decode("utf-8"))
+                # text=True sends the original bytes with a WebSocket text opcode.
+                if not data.isascii():
+                    data.decode("utf-8")
+                await self._connection.send(data, text=True)
         except ConnectionClosed as exc:
             self._closed.set()
             raise HostUnavailable("websocket transport is closed") from exc

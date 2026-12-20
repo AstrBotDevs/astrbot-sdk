@@ -77,6 +77,30 @@ class ListenerHarness:
 
 
 @pytest.mark.asyncio
+async def test_websocket_keeps_utf8_text_frames_and_rejects_invalid_bytes() -> None:
+    async with ListenerHarness("token") as harness:
+        async with websockets.connect(
+            harness.url,
+            additional_headers={"Authorization": "Bearer token"},
+            proxy=None,
+        ) as peer:
+            transport = await asyncio.wait_for(harness.transports.get(), timeout=5)
+            text = '{"message":"你好🌍"}\n'
+            await transport.write(text.encode())
+            assert await peer.recv() == text
+            await peer.send(text)
+            assert await transport.read() == text.encode()
+
+            with pytest.raises(UnicodeDecodeError):
+                await transport.write(b"\xff")
+            await peer.send(b"\xff", text=True)
+            with pytest.raises(websockets.exceptions.ConnectionClosedError):
+                await transport.read()
+            await peer.wait_closed()
+            assert peer.close_code == 1007
+
+
+@pytest.mark.asyncio
 async def test_ws_runner_round_trip_and_graceful_exit(tmp_path: Path) -> None:
     plugin_root = tmp_path / "ws_echo"
     write_plugin(
