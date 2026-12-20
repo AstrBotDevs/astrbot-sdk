@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import hashlib
 import importlib
@@ -41,6 +42,7 @@ from ..registration import (
     HandlerRegistration,
     discover_handlers,
 )
+from ..resources import MAX_FILE_BYTES, resource_chunks, resource_path
 from ..results import EventResult, MessageResult, Propagation
 from ..services import prepare_outbound_chain
 from ..star import Star
@@ -194,6 +196,9 @@ class LoadedPlugin:
         repr=False,
     )
     _started: bool = field(default=False, init=False, repr=False)
+    skill_sources: dict[tuple[str, str], str] = field(
+        default_factory=dict, init=False, repr=False
+    )
 
     def __post_init__(self) -> None:
         self._registrations_by_id = {
@@ -239,33 +244,45 @@ class LoadedPlugin:
         async for chunk in chunks:
             yield {"chunk": chunk}
 
+    async def invoke_skill(self, name: str, path: str) -> AsyncGenerator[dict, None]:
+        """Stream a file advertised in this connection's Skill manifest.
+
+        Args:
+            name: Exact Skill name from initialization.
+            path: Relative file path from the same Skill.
+
+        Yields:
+            Response metadata followed by file chunks.
+        """
+        source = self.skill_sources.get((name, path))
+        if source is None:
+            raise NotFound("Undeclared Skill file")
+        target = await asyncio.to_thread(resource_path, self.plugin_root, source)
+        size = target.stat().st_size
+        if size > MAX_FILE_BYTES:
+            raise InvalidRequest("Skill file exceeds 32 MiB")
+        yield {"info": {"content_type": "application/octet-stream", "size": size}}
+        async with aclosing(resource_chunks(self.plugin_root, source, size)) as chunks:
+            async for chunk in chunks:
+                yield {"chunk": chunk}
+
     async def invoke_views(
         self,
         operation: str,
         page: str | None = None,
         path: str | None = None,
+        *,
+        digests: bool = False,
     ) -> AsyncGenerator[dict, None]:
-        """Serve view manifest or stream one view file's content."""
-        from ..views import load_i18n, read_view_file, scan_views
+        """Serve View metadata or stream one declared file."""
+        from ..views import read_icon, read_view_file, view_manifest
 
         plugin_root = self.plugin_root
         if operation == "manifest":
-            manifest = [
-                {
-                    "name": page.name,
-                    "files": [
-                        {"path": file.path, "size": file.size} for file in page.files
-                    ],
-                }
-                for page in scan_views(plugin_root)
-            ]
-            yield {
-                "info": {
-                    "pages": manifest,
-                    "i18n": load_i18n(plugin_root),
-                    "content_type": "application/json",
-                },
-            }
+            info = await asyncio.to_thread(
+                view_manifest, plugin_root, self.metadata.pages, digests
+            )
+            yield {"info": info}
             return
         if operation == "icon":
             icon = next(
@@ -276,35 +293,18 @@ class LoadedPlugin:
                 ),
                 None,
             )
-            if (
-                not isinstance(icon, str)
-                or not icon
-                or icon != path
-                or ":" in icon
-                or Path(icon).is_absolute()
-            ):
+            if not isinstance(icon, str) or not icon or icon != path:
                 raise InvalidRequest("Undeclared view icon")
-            root = plugin_root.resolve()
-            file = (root / icon).resolve(strict=True)
-            if (
-                not file.is_relative_to(root)
-                or not file.is_file()
-                or file.suffix.lower() != Path(icon).suffix.lower()
-            ):
-                raise InvalidRequest("Invalid view icon")
-            with file.open("rb") as fp:
-                data = fp.read(512 * 1024 + 1)
-            if len(data) > 512 * 1024:
-                raise InvalidRequest("View icon exceeds 512 KiB")
-            yield {"chunk": data}
+            yield {"chunk": await asyncio.to_thread(read_icon, plugin_root, icon)}
             return
         if operation == "read":
             if not page or not path:
                 raise InvalidRequest("views.read requires page and path")
             info, chunks = await read_view_file(plugin_root, page, path)
-            yield {"info": info}
-            async for chunk in chunks:
-                yield {"chunk": chunk}
+            async with aclosing(chunks):
+                yield {"info": info}
+                async for chunk in chunks:
+                    yield {"chunk": chunk}
             return
         raise NotFound(f"unknown views operation: {operation}")
 
