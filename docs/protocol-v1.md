@@ -28,8 +28,8 @@ frame 与调用语义。
 | --- | --- | --- |
 | `request` | 双向 | 调用对端公开的方法 |
 | `response` | 双向 | 请求正常完成 |
-| `yield` | Runner -> Host | handler 暂停并提交一次结果 |
-| `ack` | Host -> Runner | 下游 Pipeline 完成，允许 handler 恢复 |
+| `yield` | 双向 | 提交处理器结果或流式能力调用的一帧数据 |
+| `ack` | 双向 | 消费者确认已处理对应序号的 `yield` 帧 |
 | `cancel` | 双向 | 取消对端正在执行的请求或 invocation |
 | `error` | 双向 | 请求失败，返回稳定错误码和消息 |
 
@@ -54,8 +54,15 @@ Host 发起插件回调时可以在 request 顶层附带 `invocation_id`，由 1
 ASCII 字母或数字组成。Core 的调用记录、Trace 和 Runner 的调试日志可用它
 关联同一次调用。这个字段不进入插件参数，也不参与路由、鉴权或帧匹配。
 
-`yield` 和 `ack` 不是普通 RPC 的流式响应。它们只用于 Host 发起的
-handler invocation。
+处理器生成器和流式能力调用通过 `yield` 逐项传递数据，消费者继续读取时发送对应序号的 `ack`。
+默认每次只允许一个未确认项，适用于模型生成、处理器副作用和按需读取的历史。
+
+Agent 运行本身独立于事件回放。Runner 调用 `agent.run` 的 `events` 操作时可在
+`capability.invoke` 的 `params` 中声明 `pipelined: true`。Host 单独发送首帧。
+收到第一帧确认后，最多允许 16 帧在途，未确认帧总大小达到 32 KiB 时暂停发送。
+收到第二帧确认后，上限提高到 128 帧和 256 KiB。两个阈值中任一达到即暂停发送。
+最后一帧可越过字节阈值，仍受单帧大小限制。每帧独立编号，完成前须收到全部确认。
+未启用窗口时逐帧等待确认。
 
 ## 初始化
 

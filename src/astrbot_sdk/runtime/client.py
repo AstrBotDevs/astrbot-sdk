@@ -5,6 +5,7 @@ import contextlib
 import inspect
 import logging
 import uuid
+from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -648,22 +649,32 @@ class PluginClient:
             raise NotFound("Host capability dispatcher is unavailable")
         result = await self.capability_handler(grant, operation, payload)
         if inspect.isasyncgen(result) or isinstance(result, AsyncIterator):
-            return await self._stream_capability_result(frame.id, result)
+            # Agent turns already run independently of their replay readers.
+            # A peer cannot use this hint to advance a provider or handler.
+            replay = (
+                capability_id == "agent.run"
+                and operation == "events"
+                and frame.params.get("pipelined") is True
+            )
+            return await self._stream_capability_result(frame.id, result, replay=replay)
         return encode_value(result)
 
     async def _stream_capability_result(
         self,
         request_id: str,
         stream: AsyncIterator[Any],
+        *,
+        replay: bool = False,
     ) -> None:
         """Send one async-generator capability result as a YieldFrame stream.
 
-        Each item is acknowledged by the Runner before the next is produced,
-        giving the stream end-to-end backpressure.
+        Only replayable events may have more than one outstanding item.
+        Preserve every event and wait for all acknowledgements before success.
 
         Args:
             request_id: ID of the triggering capability request.
             stream: Async iterator of stream items.
+            replay: Both peers support a bounded in-flight replay window.
 
         Returns:
             None, which becomes the final ResponseFrame result.
@@ -671,23 +682,45 @@ class PluginClient:
         ack_queue: asyncio.Queue[int | Exception] = asyncio.Queue()
         self._capability_stream_acks[request_id] = ack_queue
         sequence = 0
+        window = 1
+        byte_limit = 32 * 1024
+        pending: deque[int] = deque()
+        outstanding = 0
+        finished = False
         try:
-            async for item in stream:
-                sequence += 1
-                await self._send(
-                    YieldFrame(
-                        id=request_id,
-                        sequence=sequence,
-                        result=encode_value(item),
-                    ),
-                )
-                acked = await ack_queue.get()
-                if isinstance(acked, Exception):
-                    raise acked
-                if acked != sequence:
-                    raise InvalidRequest(
-                        "capability stream ack sequence does not match"
+            while not finished:
+                try:
+                    item = await anext(stream)
+                except StopAsyncIteration:
+                    finished = True
+                else:
+                    sequence += 1
+                    size = await self._send(
+                        YieldFrame(
+                            id=request_id, sequence=sequence, result=encode_value(item)
+                        )
                     )
+                    pending.append(size)
+                    outstanding += size
+                # An unusually large message may cross the byte watermark.
+                # No further reads are allowed until it drains.
+                while pending and (
+                    finished or len(pending) >= window or outstanding >= byte_limit
+                ):
+                    acked = await ack_queue.get()
+                    if isinstance(acked, Exception):
+                        raise acked
+                    if acked != sequence - len(pending) + 1:
+                        raise InvalidRequest(
+                            "capability stream ack sequence does not match"
+                        )
+                    outstanding -= pending.popleft()
+                    if replay:
+                        # Limit speculative work until the reader consumes a batch.
+                        if acked == 1:
+                            window = 16
+                        else:
+                            window, byte_limit = 128, 256 * 1024
             return None
         finally:
             self._capability_stream_acks.pop(request_id, None)
@@ -797,11 +830,14 @@ class PluginClient:
     async def _send(
         self,
         frame: ProtocolFrame,
-    ) -> None:
+    ) -> int:
         """Write one Host peer frame to the Runner.
 
         Args:
             frame: Frame to send.
+
+        Returns:
+            Serialized message size for flow control.
 
         Raises:
             HostUnavailable: The Runner transport is closed.
@@ -816,7 +852,9 @@ class PluginClient:
             and (call_id := self.invocation_id_provider())
         ):
             frame = replace(frame, invocation_id=call_id)
-        await transport.write(encode_frame(frame))
+        data = encode_frame(frame)
+        await transport.write(data)
+        return len(data)
 
     async def _read_frames(self) -> None:
         """Dispatch Runner frames to peer calls and invocations."""

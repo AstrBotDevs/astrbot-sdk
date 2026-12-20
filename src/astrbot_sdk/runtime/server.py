@@ -691,24 +691,29 @@ class PluginServer:
     ) -> AsyncIterator[Any]:
         """Call a Host capability as a flow-controlled stream.
 
-        The Host sends each item as a YieldFrame; requesting the next item
-        from this iterator acknowledges the previous one, so the Host never
-        outpaces the plugin.
+        Requesting the next item acknowledges the previous one. A replayable
+        Agent stream can also receive a bounded window of pending events.
         """
+        replay = capability_id == "agent.run" and operation == "events"
+        params = {
+            "capability": capability_id,
+            "operation": operation,
+            "input": encode_value(payload),
+        }
+        if replay:
+            params["pipelined"] = True
+
         stream_id = f"runner-cap-stream:{uuid.uuid4().hex}"
         queue: asyncio.Queue[ProtocolFrame | Exception] = asyncio.Queue()
         self._capability_streams[stream_id] = queue
         completed = False
+        sequence = 0
         try:
             await self._send(
                 RequestFrame(
                     id=stream_id,
                     method="capability.invoke",
-                    params={
-                        "capability": capability_id,
-                        "operation": operation,
-                        "input": encode_value(payload),
-                    },
+                    params=params,
                 ),
             )
             while True:
@@ -716,6 +721,11 @@ class PluginServer:
                 if isinstance(frame, Exception):
                     raise frame
                 if isinstance(frame, YieldFrame):
+                    sequence += 1
+                    if frame.sequence != sequence:
+                        raise InvalidRequest(
+                            "capability stream yield sequence does not match"
+                        )
                     yield decode_value(frame.result)
                     await self._send(
                         AckFrame(id=stream_id, sequence=frame.sequence),

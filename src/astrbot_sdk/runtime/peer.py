@@ -20,7 +20,7 @@ from ..protocol import (
     ResponseFrame,
 )
 
-FrameSender = Callable[[ProtocolFrame], Awaitable[None]]
+FrameSender = Callable[[ProtocolFrame], Awaitable[int | None]]
 RequestHandler = Callable[[RequestFrame], Awaitable[Any]]
 RemoteErrorFactory = Callable[[str, str], RemoteError]
 
