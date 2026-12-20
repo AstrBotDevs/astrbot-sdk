@@ -47,7 +47,7 @@ from ..results import EventResult, Propagation
 from ..tools import ToolCallContext
 from .compatibility import check_sdk_version
 from .metadata import load_metadata
-from .peer import Peer
+from .peer import STREAM_WINDOWS, Peer
 from .transport import FrameTransport
 
 HostCapabilityHandler = Callable[
@@ -649,14 +649,13 @@ class PluginClient:
             raise NotFound("Host capability dispatcher is unavailable")
         result = await self.capability_handler(grant, operation, payload)
         if inspect.isasyncgen(result) or isinstance(result, AsyncIterator):
-            # Agent turns already run independently of their replay readers.
-            # A peer cannot use this hint to advance a provider or handler.
-            replay = (
-                capability_id == "agent.run"
-                and operation == "events"
-                and frame.params.get("pipelined") is True
+            # The Runner signals support. Only the Host selects the limits.
+            windows = ()
+            if frame.params.get("pipelined") is True:
+                windows = STREAM_WINDOWS.get((capability_id, operation), ())
+            return await self._stream_capability_result(
+                frame.id, result, windows=windows
             )
-            return await self._stream_capability_result(frame.id, result, replay=replay)
         return encode_value(result)
 
     async def _stream_capability_result(
@@ -664,17 +663,17 @@ class PluginClient:
         request_id: str,
         stream: AsyncIterator[Any],
         *,
-        replay: bool = False,
+        windows: tuple[tuple[int, int], ...] = (),
     ) -> None:
         """Send one async-generator capability result as a YieldFrame stream.
 
-        Only replayable events may have more than one outstanding item.
-        Preserve every event and wait for all acknowledgements before success.
+        Send the first item alone and wait for all acknowledgements before success.
 
         Args:
             request_id: ID of the triggering capability request.
             stream: Async iterator of stream items.
-            replay: Both peers support a bounded in-flight replay window.
+            windows: Frame and byte limits after successive acknowledgements.
+                An empty sequence keeps delivery strictly one item at a time.
 
         Returns:
             None, which becomes the final ResponseFrame result.
@@ -715,12 +714,8 @@ class PluginClient:
                             "capability stream ack sequence does not match"
                         )
                     outstanding -= pending.popleft()
-                    if replay:
-                        # Limit speculative work until the reader consumes a batch.
-                        if acked == 1:
-                            window = 16
-                        else:
-                            window, byte_limit = 128, 256 * 1024
+                    if acked <= len(windows):
+                        window, byte_limit = windows[acked - 1]
             return None
         finally:
             self._capability_stream_acks.pop(request_id, None)

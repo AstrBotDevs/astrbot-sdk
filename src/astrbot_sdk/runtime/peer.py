@@ -24,6 +24,13 @@ FrameSender = Callable[[ProtocolFrame], Awaitable[int | None]]
 RequestHandler = Callable[[RequestFrame], Awaitable[Any]]
 RemoteErrorFactory = Callable[[str, str], RemoteError]
 
+# Each ACK advances one step through (frame limit, byte watermark). The last
+# step holds for the rest of the stream. All streams start with one frame.
+STREAM_WINDOWS = {
+    ("llm.generate", "generate_stream"): ((8, 32 * 1024),),
+    ("agent.run", "events"): ((16, 32 * 1024), (128, 256 * 1024)),
+}
+
 
 class Peer:
     """Correlate bidirectional requests over one framed transport."""

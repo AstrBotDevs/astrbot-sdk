@@ -44,7 +44,7 @@ from ..results import Propagation
 from ..tools import tool_params_schema
 from .compatibility import check_sdk_version
 from .loader import LoadedPlugin, load_plugin
-from .peer import Peer
+from .peer import STREAM_WINDOWS, Peer
 from .transport import FrameTransport
 
 _SUPPORTED_PARAM_TYPES = {"str": str, "int": int, "float": float, "bool": bool}
@@ -691,16 +691,15 @@ class PluginServer:
     ) -> AsyncIterator[Any]:
         """Call a Host capability as a flow-controlled stream.
 
-        Requesting the next item acknowledges the previous one. A replayable
-        Agent stream can also receive a bounded window of pending events.
+        Requesting the next item acknowledges the previous one. Model chunks
+        and Agent events can arrive within a bounded window after the first ACK.
         """
-        replay = capability_id == "agent.run" and operation == "events"
         params = {
             "capability": capability_id,
             "operation": operation,
             "input": encode_value(payload),
         }
-        if replay:
+        if (capability_id, operation) in STREAM_WINDOWS:
             params["pipelined"] = True
 
         stream_id = f"runner-cap-stream:{uuid.uuid4().hex}"
