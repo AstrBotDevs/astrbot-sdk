@@ -78,7 +78,7 @@ class ChatResponse:
 @register_protocol_dataclass
 @dataclass(frozen=True, slots=True)
 class ChatChunk:
-    """One streamed chat completion chunk, as emitted by the adapter."""
+    """A read-only output increment that may combine adjacent provider chunks."""
 
     delta: str
     reasoning_delta: str | None = None
@@ -387,6 +387,8 @@ class LLMService:
     ) -> AsyncIterator[ChatChunk]:
         """Stream one chat completion chunk by chunk.
 
+        The Host forwards the first chunk immediately and may combine adjacent
+        text or reasoning increments after that. Chunk boundaries can vary.
         After the first chunk, requesting another lets the Host read up to
         seven chunks ahead. Use contextlib.aclosing to close the provider
         stream promptly when breaking out of the loop.

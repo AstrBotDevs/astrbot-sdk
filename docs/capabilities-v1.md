@@ -113,7 +113,7 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | `speech.transcribe` | 调用 STT Provider |
 | `speech.synthesize` | 调用 TTS Provider |
 | `llm.tool.register` | 向 AstrBot Agent 注册当前插件提供的 Tool |
-| `llm.observe` | 只读观察 LLM request、response、Agent 和 Tool 调用 Pipeline |
+| `llm.observe` | 只读观察模型请求、流式输出、完整响应、Agent 和 Tool 调用 |
 | `llm.modify` | 读取并修改 LLM request、response、Tool call 或 Tool result |
 
 `llm.generate` 返回 SDK DTO。`ctx.llm.generate()` 用 `chat_provider_id` 指定聊天 Provider。
@@ -122,7 +122,7 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 
 注册 hook 需要对应域的 `.observe`。应用 hook 的修改或 Decision 需要对应域的 `.modify`；`.modify` 隐含对应域的 `.observe`。
 
-hook 收到的是 Runner 本地可写 DTO，不是 Host 内部可变对象。插件直接修改字段，SDK 把记录到的写操作转换为类型化修改请求，由 Host 校验授权后应用。未授予 `modify` 时，写操作在 Runner 本地生效但不转发，不影响 Pipeline。
+可写 hook 使用 Runner 本地 DTO，SDK 把记录到的写操作转换为类型化修改请求，由 Host 校验授权后应用。`hooks.llm_chunk()` 收到的 `ChatChunk` 始终只读，即使插件拥有 `llm.modify` 也无法改写流式输出。
 
 ### AstrBot 数据
 
@@ -385,6 +385,9 @@ SDK 将 `input` 追加在历史之后。非空字符串输入会转换成一条�
 `generate(tools=("get_weather",))` 将本插件已注册且启用的工具提供给模型。
 `ChatResponse.tool_calls` 中每项含调用 ID、工具名、参数及可选的 Provider 附加数据。
 插件可以自行执行工具，再通过后续请求的 `messages` 传入助手的工具调用和对应结果。
+
+`ctx.llm.stream()` 按顺序返回 `ChatChunk`。Host 立即转发首段，后续可能[合并相邻的正文或推理增量](./plugin-api-v1.md#观察模型流式输出)。请分别累加 `delta` 和 `reasoning_delta`，不要依赖分片边界。
+
 `current_provider` 和 `list_providers` 使用 `llm.generate` 权限，返回只读的 `ProviderInfo`。
 Host 从本地配置、模型元数据缓存和 Embedding Provider 的 `get_dim()` 读取以下信息。
 查询不会调用模型，也不会传递密钥、请求头或完整配置。
@@ -564,6 +567,7 @@ class PluginRegistryService:
 | `on.message`、regex、消息类型 handler | `message.receive` |
 | `on.tool` | `llm.tool.register` |
 | `hooks.llm_request/llm_response/before_tool_call/after_tool_call` | `llm.observe`；修改需 `llm.modify` |
+| `hooks.llm_chunk` | `llm.observe` |
 | `hooks.agent_start/agent_end/waiting_llm_request/plugin_error` | `llm.observe` |
 | `hooks.before_message_send` | `message.observe`；修改需 `message.modify` |
 | `hooks.after_message_send` | `message.observe` |

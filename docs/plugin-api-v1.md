@@ -359,6 +359,7 @@ async def shutdown(self, event: ShutdownEvent) -> None:
 | --- | --- | --- | --- |
 | `hooks.waiting_llm_request()` | `event` | `llm.observe` | 只读 |
 | `hooks.llm_request()` | `event, request` | `llm.observe` | `llm.modify` |
+| `hooks.llm_chunk()` | `event, chunk` 或 `chunk` | `llm.observe` | 只读 |
 | `hooks.llm_response()` | `event, response` | `llm.observe` | `llm.modify` |
 | `hooks.before_tool_call()` | `event, call` | `llm.observe` | `llm.modify` |
 | `hooks.after_tool_call()` | `event, result` | `llm.observe` | `llm.modify` |
@@ -371,6 +372,28 @@ async def shutdown(self, event: ShutdownEvent) -> None:
 | `hooks.plugin_unloaded()` | `plugin` | `plugin.inspect` | 只读 |
 
 `event` 是触发该阶段的 `MessageEvent`，没有关联消息时为 `None`。插件加载和卸载通知接收 `PluginInfo`。
+
+### 观察模型流式输出
+
+`@hooks.llm_chunk()` 按顺序接收 Agent 的流式输出。每次回调收到一个只读的
+`ChatChunk`，其中 `delta` 是新增正文，`reasoning_delta` 是可选的新增推理内容。
+非流式请求和插件直接调用 `ctx.llm.stream()` 不会触发此 Hook。流结束时不会再发送一次完整回复。
+请尽快返回，避免拖慢输出。只需要完整响应时可使用 `@hooks.llm_response()`。
+
+`@hooks.llm_chunk()` 和 `ctx.llm.stream()` 都会立即转发首段。此后 Host 可在 20 ms 的窗口内合并相邻的同类增量，每次最多合并 3 段正文或 5 段推理。切换类型或正常结束时会发出剩余内容。请按顺序处理内容，避免依赖分片的数量或边界。
+
+```python
+from astrbot_sdk import hooks
+from astrbot_sdk.llm import ChatChunk
+
+
+@hooks.llm_chunk()
+async def observe(self, chunk: ChatChunk) -> None:
+    if chunk.delta:
+        self.context.logger.debug("Received %d text characters", len(chunk.delta))
+```
+
+需要会话信息时可在 `chunk` 前加上 `event` 参数。此 Hook 中的 `event.set_extra()` 只修改插件本地快照，Host 不会接收这些修改。
 
 ### 读取和修改 LLM 请求
 

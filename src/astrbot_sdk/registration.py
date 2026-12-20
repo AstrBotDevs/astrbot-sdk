@@ -26,6 +26,7 @@ class HandlerKind(StrEnum):
     UI_ACTION = "ui_action"
     TOOL = "tool"
     HOOK_LLM_REQUEST = "hook.llm_request"
+    HOOK_LLM_CHUNK = "hook.llm_chunk"
     HOOK_LLM_RESPONSE = "hook.llm_response"
     HOOK_TOOL_CALL = "hook.tool_call"
     HOOK_TOOL_RESULT = "hook.tool_result"
@@ -45,6 +46,7 @@ class HandlerKind(StrEnum):
 _LLM_HOOK_STAGES = frozenset(
     {
         "llm_request",
+        "llm_chunk",
         "llm_response",
         "tool_call",
         "tool_result",
@@ -58,6 +60,7 @@ _PLUGIN_HOOK_STAGES = frozenset({"plugin_loaded", "plugin_unloaded"})
 _HOOK_KINDS = frozenset(
     {
         HandlerKind.HOOK_LLM_REQUEST,
+        HandlerKind.HOOK_LLM_CHUNK,
         HandlerKind.HOOK_LLM_RESPONSE,
         HandlerKind.HOOK_TOOL_CALL,
         HandlerKind.HOOK_TOOL_RESULT,
@@ -390,6 +393,22 @@ class _HooksNamespace:
         """Hook before an LLM request is sent."""
         spec = _hook_spec(
             HandlerKind.HOOK_LLM_REQUEST,
+            priority=priority,
+            id=id,
+            description=description,
+        )
+        return lambda handler: _attach_handler_spec(handler, spec)
+
+    def llm_chunk[HandlerT: Callable[..., Any]](
+        self,
+        *,
+        priority: int = 0,
+        id: str | None = None,
+        description: str | None = None,
+    ) -> Callable[[HandlerT], HandlerT]:
+        """Observe read-only text and reasoning deltas during model streaming."""
+        spec = _hook_spec(
+            HandlerKind.HOOK_LLM_CHUNK,
             priority=priority,
             id=id,
             description=description,

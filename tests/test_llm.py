@@ -9,6 +9,7 @@ import pytest
 
 from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
 from astrbot_sdk.conversations import Message
+from astrbot_sdk.errors import RemotePluginError
 from astrbot_sdk.llm import ChatChunk, ChatResponse, ProviderInfo, ProviderKind
 from astrbot_sdk.runtime import StdioPluginClient
 from tests.test_conversations import make_context, make_event, write_plugin
@@ -145,6 +146,58 @@ class TestPlugin(Star):
         assert await client.ping()
         assert not client._capability_stream_acks
         assert not client._peer._inbound
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_llm_chunk_observer_is_read_only_and_closes_failed_stream(tmp_path: Path):
+    root = tmp_path / "chunk_observer"
+    write_plugin(
+        root,
+        """
+from astrbot_sdk import Star, hooks
+
+class TestPlugin(Star):
+    @hooks.llm_chunk()
+    async def watch(self, event, chunk):
+        event.set_extra("local", True)
+        self.seen = getattr(self, "seen", "") + (chunk.reasoning_delta or chunk.delta)
+
+    @hooks.llm_chunk()
+    async def invalid(self, chunk):
+        assert self.seen == "thinkanswer"
+        return chunk
+""",
+        required_capabilities=("llm.observe",),
+    )
+    closed = asyncio.Event()
+
+    async def chunks():
+        try:
+            yield ChatChunk("", "think")
+            yield ChatChunk("answer")
+        finally:
+            closed.set()
+
+    async def host(grant, operation, payload):
+        assert (grant.id, operation) == ("llm.observe", "stream_chunks")
+        assert payload == {"stream_id": "s"}
+        return chunks()
+
+    client = StdioPluginClient(root, capability_handler=host)
+    try:
+        await client.start(granted_capabilities=CapabilitySet.from_ids("llm.observe"))
+        event = make_event()
+        result = await client.invoke_hook(
+            "watch", event, "llm_chunk", {"stream_id": "s"}
+        )
+        assert result["writes"] == [] and not event._extra_writes
+        closed.clear()
+        with pytest.raises(RemotePluginError, match="must return None"):
+            await client.invoke_hook("invalid", event, "llm_chunk", {"stream_id": "s"})
+        await asyncio.wait_for(closed.wait(), timeout=2)
+        assert await client.ping() and not client._capability_stream_acks
     finally:
         await client.close()
 

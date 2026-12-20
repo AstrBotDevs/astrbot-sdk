@@ -337,7 +337,9 @@ class PluginServer:
             return ResponseFrame(
                 id=frame.id,
                 result=encode_value(result),
-                event_extra=event._extra_writes if event is not None else None,
+                event_extra=event._extra_writes
+                if event is not None and frame.params.get("stage") != "llm_chunk"
+                else None,
             )
         if frame.method == "session_consider":
             event = decode_value(frame.params.get("event"))
