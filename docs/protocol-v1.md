@@ -298,6 +298,9 @@ Host 用 `invoke_service` 将参数或组件通知送至 Runner。两端复用�
 `event.message`，从 `platform_id` 和 `platform_type` 构造 `event.platform`。如果旧 Host 省略
 `platform_id` 或 `message_type`，Runner 使用 `umo` 中的相应值。
 
+当 Core 处理后的正文超过 32 个字符，且与顶层 `Plain` 段拼接的文本完全相同时，Host 省略
+`message_str`。字段缺失或为 `null` 时，`event.get_message_str()` 从消息链读取正文。空字符串原样保留。
+
 `Reply` 可附带 `chain` 数组，缺少时按空数组处理。Host 在入站引用和转发中跳过循环引用，
 超过 8 层的部分省略。SDK 编解码拒绝超过 32 层的嵌套消息段。
 
