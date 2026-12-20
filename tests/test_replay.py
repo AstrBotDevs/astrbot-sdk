@@ -5,8 +5,51 @@ import pytest
 
 from astrbot_sdk.capabilities import CapabilitySet
 from astrbot_sdk.errors import InvalidRequest
-from astrbot_sdk.protocol import RequestFrame, YieldFrame
+from astrbot_sdk.protocol import (
+    AckFrame,
+    CancelFrame,
+    RequestFrame,
+    ResponseFrame,
+    YieldFrame,
+)
 from astrbot_sdk.runtime.client import PluginClient
+from astrbot_sdk.runtime.server import PluginServer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop_early", [False, True])
+async def test_replay_acknowledges_only_fully_read_batches(
+    tmp_path, monkeypatch, stop_early
+):
+    server = PluginServer(tmp_path, transport=MagicMock())
+    sent = []
+
+    async def send(frame):
+        sent.append(frame)
+        if isinstance(frame, RequestFrame):
+            assert frame.params["pipelined"] is True
+            assert frame.params["input"]["batch_deltas"] is True
+            queue = server._capability_streams[frame.id]
+            queue.put_nowait(YieldFrame(frame.id, 1, "one"))
+            queue.put_nowait(YieldFrame(frame.id, 2, ["two", "three"]))
+
+            queue.put_nowait(ResponseFrame(frame.id, None))
+
+    monkeypatch.setattr(server, "_send", send)
+    stream = server._invoke_host_capability_stream("agent.run", "events", {})
+    assert await anext(stream) == "one"
+    assert await anext(stream) == "two"
+    request_id = sent[0].id
+    assert sent[1:] == [AckFrame(request_id, 1)]
+    if stop_early:
+        await stream.aclose()
+        assert sent[2:] == [CancelFrame(request_id)]
+    else:
+        assert await anext(stream) == "three"
+        assert len(sent) == 2
+        assert await anext(stream, None) is None
+        assert sent[2:] == [AckFrame(request_id, 2)]
+    assert not server._capability_streams
 
 
 @pytest.mark.asyncio

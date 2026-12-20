@@ -68,6 +68,11 @@ Host 单独发送首帧。以下调用中，Runner 默认在 `capability.invoke`
 仍受单帧大小限制。每帧独立编号，完成前须收到全部确认。未声明 `pipelined` 的调用、
 历史读取和插件处理器的 `yield` 仍逐帧等待确认。
 
+Runner 在 `agent.run / events` 请求的 `input` 中还会设置 `batch_deltas: true`。
+首个事件单独发送。回合结束后，Host 可以把相邻的短正文和推理增量按原始顺序打包，
+每帧最多 64 个事件。`run.events()` 仍逐个产出事件。消费完整批后确认一次，
+提前关闭时取消剩余事件的传输。单事件帧与批量帧可以交替出现。
+
 ## 初始化
 
 Runner 导入插件前，Host 先发送 `initialize` 请求。
