@@ -695,6 +695,9 @@ class PluginServer:
         from this iterator acknowledges the previous one, so the Host never
         outpaces the plugin.
         """
+        replay = capability_id == "agent.run" and operation == "events"
+        if replay:
+            payload = {**payload, "batch_deltas": True}
         stream_id = f"runner-cap-stream:{uuid.uuid4().hex}"
         queue: asyncio.Queue[ProtocolFrame | Exception] = asyncio.Queue()
         self._capability_streams[stream_id] = queue
@@ -716,7 +719,12 @@ class PluginServer:
                 if isinstance(frame, Exception):
                     raise frame
                 if isinstance(frame, YieldFrame):
-                    yield decode_value(frame.result)
+                    if replay and isinstance(frame.result, list):
+                        # A batch is acknowledged only after its last event is read.
+                        for event in frame.result:
+                            yield decode_value(event)
+                    else:
+                        yield decode_value(frame.result)
                     await self._send(
                         AckFrame(id=stream_id, sequence=frame.sequence),
                     )
