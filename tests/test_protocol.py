@@ -88,6 +88,32 @@ def test_protocol_frame_round_trip(frame: object) -> None:
     assert decode_frame(encode_frame(frame)) == frame
 
 
+@pytest.mark.parametrize(
+    ("text", "core_text", "omitted"),
+    [
+        ("字" * 32, "字" * 32, False),
+        ("字" * 33, "字" * 33, True),
+        ("/" + "字" * 33, "字" * 33, False),
+    ],
+    ids=["threshold", "identical", "wake-prefix-removed"],
+)
+def test_event_omits_only_long_text_matching_the_chain(
+    text: str, core_text: str, omitted: bool
+) -> None:
+    event = make_event()
+    chain = MessageChain(Plain(text[:1]), At("42"), Plain(text[1:]))
+    message = replace(event.message, chain=chain)
+    event = replace(event, message=message, _message_str=core_text)
+
+    payload = encode_message_event(event)
+    assert ("message_str" not in payload) is omitted
+    decoded = decode_message_event(payload)
+    assert decoded.get_message_str() == core_text
+    assert decoded.message == event.message
+    assert decoded.umo == event.umo
+    assert decoded.command == event.command
+
+
 @pytest.mark.parametrize("core_text", [None, "hello @Moon", ""])
 def test_message_event_round_trip(core_text: str | None) -> None:
     event = replace(make_event(), _message_str=core_text)

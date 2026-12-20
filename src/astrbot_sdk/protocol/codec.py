@@ -306,7 +306,7 @@ def encode_message_event(event: MessageEvent) -> dict[str, JSONValue]:
         }
     # Protocol v1 keeps its flat snapshot so Hosts and Runners can upgrade separately.
     message = event.message
-    return {
+    payload: dict[str, JSONValue] = {
         "id": message.id,
         "umo": {
             "platform_id": event.umo.platform_id,
@@ -318,7 +318,6 @@ def encode_message_event(event: MessageEvent) -> dict[str, JSONValue]:
         "message_type": message.type.value,
         "message_ref": {"id": message.id},
         "message": encode_message_chain(message.chain, allow_unknown=True),
-        "message_str": event._message_str,
         "sender": {
             "id": message.sender.id,
             "name": message.sender.name,
@@ -330,6 +329,11 @@ def encode_message_event(event: MessageEvent) -> dict[str, JSONValue]:
         "source_token": event._source_token,
         "extra": event.get_extra(),
     }
+    # v1 get_message_str() falls back to the chain when this field is absent.
+    text = event._message_str
+    if text is None or len(text) <= 32 or text != message.chain.text:
+        payload["message_str"] = text
+    return payload
 
 
 def decode_message_event(data: Mapping[str, Any]) -> MessageEvent:
