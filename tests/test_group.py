@@ -7,17 +7,17 @@ from pathlib import Path
 
 import pytest
 
-from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-from astrbot_sdk.errors import HostUnavailable, RemotePluginError
-from astrbot_sdk.protocol import CancelFrame
-from astrbot_sdk.runtime import PluginClient, StdioRunner
+from astrbot_plugin.capabilities import CapabilityGrant, CapabilitySet
+from astrbot_plugin.errors import HostUnavailable, RemotePluginError
+from astrbot_plugin.protocol import CancelFrame
+from astrbot_plugin.runtime import PluginClient, StdioRunner
 
 from .test_stdio_transport import write_plugin
 
 LOGGER = logging.getLogger(__name__)
 PLUGIN = """
 import os
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("who")

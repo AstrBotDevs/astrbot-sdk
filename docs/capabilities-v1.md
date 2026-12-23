@@ -380,7 +380,7 @@ class LLMService:
     async def synthesize(self, request: SpeechRequest) -> AssetRef: ...
 ```
 
-`messages` 是本次调用的历史上下文，使用 `astrbot_sdk.conversations.Message` 元组。
+`messages` 是本次调用的历史上下文，使用 `astrbot_plugin.conversations.Message` 元组。
 SDK 将 `input` 追加在历史之后。非空字符串输入会转换成一条用户消息。
 `generate()` 使用 `chat_provider_id` 指定 Provider，`stream()` 使用 `provider_id`。
 省略 Provider ID 时，Host 根据可选的 `umo` 选择当前聊天 Provider。
@@ -452,7 +452,7 @@ class PersonaService:
     ) -> tuple[str | None, Personality | None, bool]: ...
 ```
 
-`Persona` 和 `Personality` 位于 `astrbot_sdk.personas`。前两个方法返回已保存的
+`Persona` 和 `Personality` 位于 `astrbot_plugin.personas`。前两个方法返回已保存的
 人格快照，可用 `persona.system_prompt` 读取提示词。按 ID 查询不存在的人格会抛出
 `ValueError`。对于 `tools` 和 `skills`，`None` 表示全部可用，`[]` 表示全部禁用。
 

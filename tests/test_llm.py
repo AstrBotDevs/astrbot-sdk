@@ -7,16 +7,16 @@ from typing import Any
 
 import pytest
 
-from astrbot_sdk import hooks
-from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-from astrbot_sdk.conversations import Message
-from astrbot_sdk.errors import (
+from astrbot_plugin import hooks
+from astrbot_plugin.capabilities import CapabilityGrant, CapabilitySet
+from astrbot_plugin.conversations import Message
+from astrbot_plugin.errors import (
     InvalidPluginDefinition,
     InvalidRequest,
     RemotePluginError,
 )
-from astrbot_sdk.llm import ChatChunk, ChatResponse, ProviderInfo, ProviderKind
-from astrbot_sdk.runtime import StdioPluginClient
+from astrbot_plugin.llm import ChatChunk, ChatResponse, ProviderInfo, ProviderKind
+from astrbot_plugin.runtime import StdioPluginClient
 from tests.test_conversations import make_context, make_event, write_plugin
 
 
@@ -76,7 +76,7 @@ async def test_stdio_end_to_end_llm_generate_and_stream(tmp_path: Path) -> None:
         plugin_root,
         """
 from contextlib import aclosing
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 class TestPlugin(Star):
     @on.command("ask")
@@ -172,7 +172,7 @@ async def test_llm_chunk_observer_is_read_only_and_closes_failed_stream(tmp_path
     write_plugin(
         root,
         """
-from astrbot_sdk import Star, hooks
+from astrbot_plugin import Star, hooks
 
 class TestPlugin(Star):
     @hooks.llm_chunk(batching="light")
@@ -230,7 +230,7 @@ async def test_ambient_umo_defaults_to_event_session(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 class TestPlugin(Star):
     @on.command("whoami")
@@ -276,8 +276,8 @@ async def test_run_agent_requires_generate_capability(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Star, on
-from astrbot_sdk.llm import AgentRequest
+from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.llm import AgentRequest
 
 class TestPlugin(Star):
     @on.command("go")
@@ -295,7 +295,7 @@ class TestPlugin(Star):
         await client.start(
             granted_capabilities=CapabilitySet.from_ids("llm.agent"),
         )
-        from astrbot_sdk.errors import RemotePluginError
+        from astrbot_plugin.errors import RemotePluginError
 
         with pytest.raises(RemotePluginError) as exc_info:
             await anext(client.invoke("go", make_event()))
@@ -306,14 +306,14 @@ class TestPlugin(Star):
 
 @pytest.mark.asyncio
 async def test_run_agent_attaches_ambient_event(tmp_path: Path) -> None:
-    from astrbot_sdk.llm import AgentResponse
+    from astrbot_plugin.llm import AgentResponse
 
     plugin_root = tmp_path / "agent_ambient"
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Star, on
-from astrbot_sdk.llm import AgentRequest
+from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.llm import AgentRequest
 
 class TestPlugin(Star):
     @on.command("go")

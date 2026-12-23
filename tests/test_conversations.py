@@ -8,15 +8,15 @@ from typing import Annotated, Any
 
 import pytest
 
-from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-from astrbot_sdk.context import PluginContext, PluginInfo, PluginRuntimeKind
-from astrbot_sdk.conversations import (
+from astrbot_plugin.capabilities import CapabilityGrant, CapabilitySet
+from astrbot_plugin.context import PluginContext, PluginInfo, PluginRuntimeKind
+from astrbot_plugin.conversations import (
     Conversation,
     ConversationRevision,
     Message,
 )
-from astrbot_sdk.errors import NotFound, RemoteHostError, map_remote_error
-from astrbot_sdk.events import (
+from astrbot_plugin.errors import NotFound, RemoteHostError, map_remote_error
+from astrbot_plugin.events import (
     UMO,
     IncomingMessage,
     MessageEvent,
@@ -24,11 +24,11 @@ from astrbot_sdk.events import (
     PlatformInfo,
     Sender,
 )
-from astrbot_sdk.message_components import Plain
-from astrbot_sdk.messages import MessageChain
-from astrbot_sdk.protocol.codec import decode_value, encode_value
-from astrbot_sdk.runtime import StdioPluginClient
-from astrbot_sdk.tools import Tool, ToolCallContext, ToolDefinition
+from astrbot_plugin.message_components import Plain
+from astrbot_plugin.messages import MessageChain
+from astrbot_plugin.protocol.codec import decode_value, encode_value
+from astrbot_plugin.runtime import StdioPluginClient
+from astrbot_plugin.tools import Tool, ToolCallContext, ToolDefinition
 
 
 def make_context(
@@ -212,7 +212,7 @@ async def test_stdio_end_to_end_conversations(tmp_path: Path) -> None:
         """
 import json
 
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 class TestPlugin(Star):
     @on.command("remember")
@@ -360,8 +360,8 @@ async def test_tools_register_tool_class_instance() -> None:
 
 
 def test_content_parts_roundtrip() -> None:
-    from astrbot_sdk.assets import AssetRef
-    from astrbot_sdk.conversations import AudioPart, ImagePart, TextPart
+    from astrbot_plugin.assets import AssetRef
+    from astrbot_plugin.conversations import AudioPart, ImagePart, TextPart
 
     message = Message(
         role="user",
@@ -377,7 +377,7 @@ def test_content_parts_roundtrip() -> None:
 
 
 def test_normalize_input_accepts_str_and_messages() -> None:
-    from astrbot_sdk.llm import _normalize_input
+    from astrbot_plugin.llm import _normalize_input
 
     items = _normalize_input(
         (
@@ -391,8 +391,8 @@ def test_normalize_input_accepts_str_and_messages() -> None:
     assert items[1][0].content == "second"
     assert items[2][0].role == "assistant"
 
-    from astrbot_sdk.errors import InvalidRequest
-    from astrbot_sdk.message_components import Image
+    from astrbot_plugin.errors import InvalidRequest
+    from astrbot_plugin.message_components import Image
 
     with pytest.raises(InvalidRequest):
         _normalize_input((Image(source="https://x"),))

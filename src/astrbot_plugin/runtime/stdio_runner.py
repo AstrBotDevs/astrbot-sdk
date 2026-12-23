@@ -154,9 +154,9 @@ class StdioRunner:
         if not 1 <= len(roots) <= len(_SLOTS) or len(set(roots)) != len(roots):
             raise ValueError("expected 1 to 10 unique plugin roots")
         if len(roots) == 1:
-            args = ["astrbot_sdk.runtime", "--stdio", "--plugin-root", str(roots[0])]
+            args = ["astrbot_plugin.runtime", "--stdio", "--plugin-root", str(roots[0])]
         else:
-            args = ["astrbot_sdk.runtime.group", *map(str, roots)]
+            args = ["astrbot_plugin.runtime.group", *map(str, roots)]
         try:
             process = await asyncio.create_subprocess_exec(
                 str(python_executable),

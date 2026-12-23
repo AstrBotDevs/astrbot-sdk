@@ -8,10 +8,10 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from astrbot_sdk import __version__
-from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-from astrbot_sdk.errors import InvalidRequest, RemotePluginError
-from astrbot_sdk.events import (
+from astrbot_plugin import __version__
+from astrbot_plugin.capabilities import CapabilityGrant, CapabilitySet
+from astrbot_plugin.errors import InvalidRequest, RemotePluginError
+from astrbot_plugin.events import (
     UMO,
     IncomingMessage,
     MessageEvent,
@@ -19,11 +19,11 @@ from astrbot_sdk.events import (
     PlatformInfo,
     Sender,
 )
-from astrbot_sdk.message_components import Plain
-from astrbot_sdk.messages import MessageChain
-from astrbot_sdk.results import MessageResult, Propagation
-from astrbot_sdk.runtime import StdioPluginClient
-from astrbot_sdk.tools import ToolCallContext
+from astrbot_plugin.message_components import Plain
+from astrbot_plugin.messages import MessageChain
+from astrbot_plugin.results import MessageResult, Propagation
+from astrbot_plugin.runtime import StdioPluginClient
+from astrbot_plugin.tools import ToolCallContext
 
 
 def write_plugin(
@@ -80,7 +80,7 @@ async def test_hooks_and_tools_follow_caller_deadlines(
     write_plugin(
         root,
         """
-from astrbot_sdk import Star, hooks, on
+from astrbot_plugin import Star, hooks, on
 
 class TestPlugin(Star):
     @hooks.after_message_send()
@@ -115,7 +115,7 @@ async def test_host_sdk_range_mismatch_warns_and_allows_startup(
     tmp_path: Path, caplog
 ) -> None:
     root = tmp_path / "incompatible"
-    write_plugin(root, "from astrbot_sdk import Star\nclass TestPlugin(Star): pass")
+    write_plugin(root, "from astrbot_plugin import Star\nclass TestPlugin(Star): pass")
     client = StdioPluginClient(root)
     client.sdk_versions = f"!={__version__}"
     try:
@@ -159,9 +159,9 @@ async def test_stdio_runner_preserves_yield_ack_boundary(tmp_path: Path) -> None
         """
 from pathlib import Path
 
-from astrbot_sdk import MessageResult, Star, on
-from astrbot_sdk.message_components import Plain
-from astrbot_sdk.messages import MessageChain
+from astrbot_plugin import MessageResult, Star, on
+from astrbot_plugin.message_components import Plain
+from astrbot_plugin.messages import MessageChain
 
 class TestPlugin(Star):
     @on.command("hello")
@@ -214,7 +214,7 @@ async def test_cancel_while_waiting_for_ack_closes_in_handler_task(
         """
 import asyncio
 from pathlib import Path
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("wait")
@@ -239,13 +239,13 @@ class TestPlugin(Star):
 
 @pytest.mark.asyncio
 async def test_large_result_and_extras_fit_separately(tmp_path: Path) -> None:
-    from astrbot_sdk.protocol import MAX_FRAME_BYTES
+    from astrbot_plugin.protocol import MAX_FRAME_BYTES
 
     root = tmp_path / "combined"
     write_plugin(
         root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     calls = 0
@@ -278,7 +278,7 @@ async def test_stdio_command_event_injection_matches_schema(tmp_path: Path) -> N
         plugin_root,
         """
 from __future__ import annotations
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 class TestPlugin(Star):
     @on.command("ping")
@@ -350,7 +350,7 @@ async def test_stdio_rejects_invalid_command_signatures(
     write_plugin(
         plugin_root,
         f"""
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 class TestPlugin(Star):
     @on.command("bad")
@@ -377,8 +377,8 @@ async def test_stdio_stop_closes_remote_generator_without_ack(
         """
 from pathlib import Path
 
-from astrbot_sdk import Star, on
-from astrbot_sdk.results import Propagation
+from astrbot_plugin import Star, on
+from astrbot_plugin.results import Propagation
 
 class TestPlugin(Star):
     @on.command("stop")
@@ -409,7 +409,7 @@ async def test_stdio_surfaces_remote_handler_error(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("fail")
@@ -436,7 +436,7 @@ async def test_stdio_runner_can_call_host_during_handler_invocation(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("ask")
@@ -493,7 +493,7 @@ async def test_host_rejects_runner_capability_not_declared_by_plugin(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("escape")
@@ -540,18 +540,18 @@ async def test_lazy_llm_request_edits_and_stream_cleanup(tmp_path: Path) -> None
     import asyncio
     import json
 
-    from astrbot_sdk.assets import AssetRef
-    from astrbot_sdk.conversations import AudioPart, ImagePart, Message, TextPart
-    from astrbot_sdk.protocol.codec import encode_value
+    from astrbot_plugin.assets import AssetRef
+    from astrbot_plugin.conversations import AudioPart, ImagePart, Message, TextPart
+    from astrbot_plugin.protocol.codec import encode_value
 
     root = tmp_path / "lazy_request"
     grants = ("llm.observe", "llm.modify")
     write_plugin(
         root,
         """
-from astrbot_sdk import Star, hooks
-from astrbot_sdk.assets import AssetRef
-from astrbot_sdk.conversations import Message, TextPart, ImagePart, AudioPart
+from astrbot_plugin import Star, hooks
+from astrbot_plugin.assets import AssetRef
+from astrbot_plugin.conversations import Message, TextPart, ImagePart, AudioPart
 
 class TestPlugin(Star):
     @hooks.llm_request()

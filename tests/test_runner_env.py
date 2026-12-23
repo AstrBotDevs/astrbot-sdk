@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from astrbot_sdk.events import (
+from astrbot_plugin.events import (
     UMO,
     IncomingMessage,
     MessageEvent,
@@ -16,10 +16,10 @@ from astrbot_sdk.events import (
     PlatformInfo,
     Sender,
 )
-from astrbot_sdk.message_components import Plain
-from astrbot_sdk.messages import MessageChain
-from astrbot_sdk.runtime import StdioPluginClient
-from astrbot_sdk.runtime.env import runner_env
+from astrbot_plugin.message_components import Plain
+from astrbot_plugin.messages import MessageChain
+from astrbot_plugin.runtime import StdioPluginClient
+from astrbot_plugin.runtime.env import runner_env
 from tests.test_stdio_transport import write_plugin
 
 
@@ -74,11 +74,11 @@ async def test_runner_receives_whitelisted_env_only(
         """
 import os
 
-from astrbot_sdk import Star
+from astrbot_plugin import Star
 
 
 class TestPlugin(Star):
-    from astrbot_sdk import on
+    from astrbot_plugin import on
 
     @on.command("envcheck")
     async def envcheck(self, event):

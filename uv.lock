@@ -20,7 +20,7 @@ wheels = [
 ]
 
 [[package]]
-name = "astrbot-sdk"
+name = "astrbot-plugin-sdk"
 version = "0.0.1a1"
 source = { editable = "." }
 dependencies = [

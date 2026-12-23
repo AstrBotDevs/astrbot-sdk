@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from astrbot_sdk.assets import AssetRef
-from astrbot_sdk.events import (
+from astrbot_plugin.assets import AssetRef
+from astrbot_plugin.events import (
     UMO,
     IncomingMessage,
     MessageEvent,
@@ -14,9 +14,9 @@ from astrbot_sdk.events import (
     PlatformInfo,
     Sender,
 )
-from astrbot_sdk.message_components import At, Image, Plain, Record
-from astrbot_sdk.messages import MessageChain, to_message_chain
-from astrbot_sdk.results import MessageResult, Propagation
+from astrbot_plugin.message_components import At, Image, Plain, Record
+from astrbot_plugin.messages import MessageChain, to_message_chain
+from astrbot_plugin.results import MessageResult, Propagation
 
 
 def make_event() -> MessageEvent:

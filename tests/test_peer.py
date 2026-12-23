@@ -5,9 +5,9 @@ from typing import Any
 
 import pytest
 
-from astrbot_sdk.errors import InvalidRequest, RemoteHostError, RemotePluginError
-from astrbot_sdk.protocol import CancelFrame, ProtocolFrame, RequestFrame
-from astrbot_sdk.runtime.peer import Peer
+from astrbot_plugin.errors import InvalidRequest, RemoteHostError, RemotePluginError
+from astrbot_plugin.protocol import CancelFrame, ProtocolFrame, RequestFrame
+from astrbot_plugin.runtime.peer import Peer
 
 
 @pytest.mark.asyncio

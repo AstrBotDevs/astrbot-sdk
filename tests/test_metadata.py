@@ -5,11 +5,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from astrbot_sdk.errors import (
+from astrbot_plugin.errors import (
     InvalidPluginMetadata,
     UnsupportedMetadataVersion,
 )
-from astrbot_sdk.runtime.metadata import (
+from astrbot_plugin.runtime.metadata import (
     load_metadata,
     parse_metadata,
 )

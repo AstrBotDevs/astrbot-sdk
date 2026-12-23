@@ -11,10 +11,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from astrbot_sdk import __version__
-from astrbot_sdk.capabilities import CapabilitySet
-from astrbot_sdk.errors import InvalidRequest, RemotePluginError
-from astrbot_sdk.resources import (
+from astrbot_plugin import __version__
+from astrbot_plugin.capabilities import CapabilitySet
+from astrbot_plugin.errors import InvalidRequest, RemotePluginError
+from astrbot_plugin.resources import (
     MAX_FILE_BYTES,
     ResourceFile,
     SkillSpec,
@@ -24,8 +24,8 @@ from astrbot_sdk.resources import (
     skill_digest,
     validate_resource_paths,
 )
-from astrbot_sdk.runtime import StdioPluginClient
-from astrbot_sdk.views import view_manifest
+from astrbot_plugin.runtime import StdioPluginClient
+from astrbot_plugin.views import view_manifest
 from tests.test_stdio_transport import write_plugin
 from tests.test_views import PLUGIN, add_views
 from tests.test_ws_transport import ListenerHarness, spawn_ws_runner
@@ -188,7 +188,7 @@ def test_remote_view_manifest_limits(
     assert view_manifest(tmp_path, declarations, True)["icons"] == {}
     icon = tmp_path / "missing.png"
     icon.write_bytes(b"png")
-    monkeypatch.setattr("astrbot_sdk.views._MAX_FILES", 2)
+    monkeypatch.setattr("astrbot_plugin.views._MAX_FILES", 2)
     with pytest.raises(InvalidRequest, match="Too many"):
         view_manifest(tmp_path, declarations, True)
     icon.write_bytes(b"x" * (512 * 1024 + 1))

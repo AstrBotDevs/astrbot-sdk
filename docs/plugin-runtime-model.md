@@ -1,7 +1,7 @@
 # AstrBot Plugin SDK 运行模型
 
 AstrBot 的 SDK Bridge 使用 Core 进程外的 Runner 执行声明了 `schema_version: 2` 和
-`runtime.api: sdk` 的插件。插件继承 `astrbot_sdk.Star`，仅依赖 SDK
+`runtime.api: sdk` 的插件。插件继承 `astrbot_plugin.Star`，仅依赖 SDK
 公开接口。使用 `astrbot.api` 的插件由 AstrBot 自带的进程内加载器运行。
 
 ```text
@@ -34,7 +34,7 @@ SDK 用类型化接口发送 capability 请求。Host 将授权绑定到插件�
 `ctx.plugin`、`ctx.plugins.get()`、`ctx.plugins.list()` 和 `plugin_loaded`、`plugin_unloaded` 钩子都使用 `PluginInfo`。它的 `runtime_kind` 与 Core 的 `StarMetadata.runtime_kind` 使用相同的枚举名和取值。本地 stdio Runner 和远程 WebSocket Runner 均为 `PluginRuntimeKind.SDK`。
 
 ```python
-from astrbot_sdk.context import PluginRuntimeKind
+from astrbot_plugin.context import PluginRuntimeKind
 
 is_sdk = ctx.plugin.runtime_kind is PluginRuntimeKind.SDK
 ```

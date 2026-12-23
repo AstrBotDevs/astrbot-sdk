@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from astrbot_sdk.runtime import StdioPluginClient
+from astrbot_plugin.runtime import StdioPluginClient
 from tests.test_stdio_transport import write_plugin
 
 PLUGIN = """
-from astrbot_sdk import Star
+from astrbot_plugin import Star
 
 
 class TestPlugin(Star):
@@ -46,7 +46,7 @@ async def _check_views(client: StdioPluginClient) -> None:
     assert b"".join(c["chunk"] for c in items[1:]) == b"<h1>demo</h1>"
 
     # Traversal is rejected.
-    from astrbot_sdk.errors import RemotePluginError
+    from astrbot_plugin.errors import RemotePluginError
 
     with pytest.raises(RemotePluginError):
         _ = [
