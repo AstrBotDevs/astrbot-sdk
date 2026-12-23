@@ -1,4 +1,4 @@
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 
 class HelloPlugin(Star[dict[str, str] | None]):

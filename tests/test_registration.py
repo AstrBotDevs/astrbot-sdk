@@ -4,13 +4,13 @@ import re
 
 import pytest
 
-from astrbot_sdk import Star, lifecycle, on
-from astrbot_sdk.errors import (
+from astrbot_plugin import Star, lifecycle, on
+from astrbot_plugin.errors import (
     DuplicateHandlerID,
     InvalidHandlerSignature,
     InvalidPluginDefinition,
 )
-from astrbot_sdk.registration import HandlerKind, discover_handlers
+from astrbot_plugin.registration import HandlerKind, discover_handlers
 
 
 def test_command_registration_is_static_and_uses_docstring() -> None:

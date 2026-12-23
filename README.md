@@ -1,12 +1,22 @@
-# AstrBot SDK
+# AstrBot Plugin SDK
 
-This package contains the public API and transport-independent runtime used by
-AstrBot SDK plugins.
+Use `astrbot-plugin-sdk` to build plugins that run in a local or remote AstrBot Runner.
+Import the Python API from `astrbot_plugin`.
+
+```python
+from astrbot_plugin import MessageEvent, Star, on
+
+
+class Hello(Star):
+    @on.command("hello")
+    async def hello(self, event: MessageEvent):
+        yield event.plain_result("Hello!")
+```
 
 This alpha requires Python 3.12+. Local Runners use virtual environments that
 do not inherit Core's site-packages. By default, Core installs its own version
-of `astrbot-sdk` in each environment, including the one used by the
-[Hello plugin](https://github.com/AstrBotDevs/astrbot-sdk/tree/main/examples/hello).
+of `astrbot-plugin-sdk` in each environment, including the one used by the
+[Hello plugin](https://github.com/AstrBotDevs/astrbot-plugin-sdk/tree/main/examples/hello).
 
 At startup, Core [automatically groups compatible local plugins](./docs/plugin-runtime-model.md#本地-runner-分组)
 with basic capabilities into a shared process and virtual environment. Plugins
@@ -17,7 +27,7 @@ so only run code you trust and test each plugin individually as well.
 Declare the third-party packages your plugin imports in the `dependencies`
 list under `[project]` in `pyproject.toml`. Core reads `requirements.txt`
 only if that list is absent or empty. To select a specific SDK version,
-include a requirement such as `astrbot-sdk==0.0.1a1`. The first installation
+include a requirement such as `astrbot-plugin-sdk==0.0.1a1`. The first installation
 needs access to any packages missing from the local cache. External Runner
 operators manage their own environments.
 

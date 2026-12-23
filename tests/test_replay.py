@@ -3,17 +3,17 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from astrbot_sdk.capabilities import CapabilitySet
-from astrbot_sdk.errors import InvalidRequest
-from astrbot_sdk.protocol import (
+from astrbot_plugin.capabilities import CapabilitySet
+from astrbot_plugin.errors import InvalidRequest
+from astrbot_plugin.protocol import (
     AckFrame,
     CancelFrame,
     RequestFrame,
     ResponseFrame,
     YieldFrame,
 )
-from astrbot_sdk.runtime.client import PluginClient
-from astrbot_sdk.runtime.server import PluginServer
+from astrbot_plugin.runtime.client import PluginClient
+from astrbot_plugin.runtime.server import PluginServer
 
 
 @pytest.mark.asyncio

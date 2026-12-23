@@ -5,9 +5,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from astrbot_sdk.assets import AssetRef
-from astrbot_sdk.errors import InvalidRequest
-from astrbot_sdk.events import (
+from astrbot_plugin.assets import AssetRef
+from astrbot_plugin.errors import InvalidRequest
+from astrbot_plugin.events import (
     UMO,
     CommandInvocation,
     IncomingMessage,
@@ -17,7 +17,7 @@ from astrbot_sdk.events import (
     Sender,
     SenderRole,
 )
-from astrbot_sdk.message_components import (
+from astrbot_plugin.message_components import (
     At,
     AtAll,
     Image,
@@ -27,8 +27,8 @@ from astrbot_sdk.message_components import (
     Reply,
     UnknownSegment,
 )
-from astrbot_sdk.messages import MessageChain
-from astrbot_sdk.protocol import (
+from astrbot_plugin.messages import MessageChain
+from astrbot_plugin.protocol import (
     MAX_FRAME_BYTES,
     AckFrame,
     RequestFrame,
@@ -41,7 +41,7 @@ from astrbot_sdk.protocol import (
     encode_message_event,
     encode_result,
 )
-from astrbot_sdk.results import MessageResult, Propagation
+from astrbot_plugin.results import MessageResult, Propagation
 
 
 def make_event() -> MessageEvent:

@@ -8,12 +8,12 @@ from pathlib import Path
 import pytest
 import websockets
 
-from astrbot_sdk import __version__
-from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-from astrbot_sdk.results import MessageResult
-from astrbot_sdk.runtime import RUNNER_TOKEN_ENV, WSPluginClient, WSPluginListener
-from astrbot_sdk.runtime.env import runner_env
-from astrbot_sdk.runtime.transport import WebSocketTransport
+from astrbot_plugin import __version__
+from astrbot_plugin.capabilities import CapabilityGrant, CapabilitySet
+from astrbot_plugin.results import MessageResult
+from astrbot_plugin.runtime import RUNNER_TOKEN_ENV, WSPluginClient, WSPluginListener
+from astrbot_plugin.runtime.env import runner_env
+from astrbot_plugin.runtime.transport import WebSocketTransport
 from tests.test_stdio_transport import make_event, write_plugin
 
 
@@ -26,7 +26,7 @@ async def spawn_ws_runner(
     return await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "astrbot_sdk.runtime",
+        "astrbot_plugin.runtime",
         "--ws",
         url,
         "--plugin-root",
@@ -106,7 +106,7 @@ async def test_ws_runner_round_trip_and_graceful_exit(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("hello")
@@ -161,7 +161,7 @@ async def test_ws_runner_can_call_host_during_handler_invocation(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("ask")
@@ -226,7 +226,7 @@ async def test_ws_listener_rejects_missing_and_wrong_tokens(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star
+from astrbot_plugin import Star
 
 class TestPlugin(Star):
     pass

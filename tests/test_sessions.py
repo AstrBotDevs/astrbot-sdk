@@ -7,15 +7,15 @@ from typing import Any
 
 import pytest
 
-from astrbot_sdk.capabilities import CapabilitySet
-from astrbot_sdk.context import PluginContext, PluginInfo, PluginRuntimeKind
-from astrbot_sdk.errors import (
+from astrbot_plugin.capabilities import CapabilitySet
+from astrbot_plugin.context import PluginContext, PluginInfo, PluginRuntimeKind
+from astrbot_plugin.errors import (
     HostUnavailable,
     InvalidRequest,
     NotFound,
     RemoteHostError,
 )
-from astrbot_sdk.events import (
+from astrbot_plugin.events import (
     UMO,
     IncomingMessage,
     MessageEvent,
@@ -23,9 +23,9 @@ from astrbot_sdk.events import (
     PlatformInfo,
     Sender,
 )
-from astrbot_sdk.message_components import Plain
-from astrbot_sdk.messages import MessageChain
-from astrbot_sdk.services.sessions import (
+from astrbot_plugin.message_components import Plain
+from astrbot_plugin.messages import MessageChain
+from astrbot_plugin.services.sessions import (
     DefaultSessionFilter,
     SenderSessionFilter,
     SessionFilter,

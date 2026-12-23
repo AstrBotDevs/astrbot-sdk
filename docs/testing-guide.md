@@ -21,7 +21,7 @@ Core 通过 **SDK Bridge** 把插件放到独立的 **Runner 子进程**里运�
 | 仓库 | 分支 | 说明 |
 |---|---|---|
 | [AstrBotDevs/AstrBot](https://github.com/AstrBotDevs/AstrBot) | `codex/sdk-plugin-bridge` | Core 侧：SDK Bridge |
-| [AstrBotDevs/astrbot-sdk](https://github.com/AstrBotDevs/astrbot-sdk) | `main` | 新 SDK 包（`astrbot_sdk`） |
+| [AstrBotDevs/astrbot-plugin-sdk](https://github.com/AstrBotDevs/astrbot-plugin-sdk) | `main` | 新 SDK 包（`astrbot_plugin`） |
 
 ## 3. 环境要求
 
@@ -40,14 +40,14 @@ git clone https://github.com/AstrBotDevs/AstrBot.git
 cd AstrBot
 git checkout codex/sdk-plugin-bridge
 
-# 2) SDK 包（放到 packages/astrbot-sdk-new，该目录被 gitignore）
+# 2) SDK 包（放到 packages/astrbot-plugin-sdk）
 mkdir -p packages
-git clone https://github.com/AstrBotDevs/astrbot-sdk.git packages/astrbot-sdk-new
+git clone https://github.com/AstrBotDevs/astrbot-plugin-sdk.git packages/astrbot-plugin-sdk
 # 默认 main 分支即可
 
 # 3) 安装依赖 + 以 editable 方式安装 SDK
 uv sync
-uv pip install -e packages/astrbot-sdk-new
+uv pip install -e packages/astrbot-plugin-sdk
 
 # 4) 启动
 uv run --no-sync main.py
@@ -68,7 +68,7 @@ pnpm dev       # http://localhost:3000
 
 ```bash
 # 把示例插件复制到插件目录
-cp -r packages/astrbot-sdk-new/examples/hello data/plugins/astrbot_sdk_hello
+cp -r packages/astrbot-plugin-sdk/examples/hello data/plugins/astrbot_plugin_hello
 ```
 
 重启 Core（或在 WebUI 重载插件），WebChat 里发送：

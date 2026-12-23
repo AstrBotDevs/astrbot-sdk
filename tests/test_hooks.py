@@ -5,18 +5,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from astrbot_sdk.capabilities import CapabilitySet
-from astrbot_sdk.context import PluginInfo, PluginRuntimeKind
-from astrbot_sdk.conversations import ImagePart, Message
-from astrbot_sdk.errors import CapabilityDenied, InvalidRequest
-from astrbot_sdk.hooks import (
+from astrbot_plugin.capabilities import CapabilitySet
+from astrbot_plugin.context import PluginInfo, PluginRuntimeKind
+from astrbot_plugin.conversations import ImagePart, Message
+from astrbot_plugin.errors import CapabilityDenied, InvalidRequest
+from astrbot_plugin.hooks import (
     HookWriteError,
     LLMRequest,
     build_stage_dto,
 )
-from astrbot_sdk.message_components import Plain, UnknownSegment
-from astrbot_sdk.messages import MessageChain
-from astrbot_sdk.protocol.codec import decode_value, encode_value
+from astrbot_plugin.message_components import Plain, UnknownSegment
+from astrbot_plugin.messages import MessageChain
+from astrbot_plugin.protocol.codec import decode_value, encode_value
 
 
 def test_request_is_read_only_and_checks_edits_before_recording() -> None:

@@ -85,7 +85,7 @@ v2 保留当前字段及语义：
 ### 选择 SDK 包版本
 
 Core 为每个本地 Runner 准备 Python 虚拟环境。[自动分组](./plugin-runtime-model.md#本地-runner-分组)的插件共享同一个环境。
-默认情况下，Core 在其中安装与自身使用的版本一致的 `astrbot-sdk`。
+默认情况下，Core 在其中安装与自身使用的版本一致的 `astrbot-plugin-sdk`。
 如需指定版本，请在插件根目录的 `pyproject.toml` 中将它加入 `[project]` 的 `dependencies` 列表。
 例如，包源提供 `0.0.1a1` 时，可以这样固定版本。
 
@@ -93,10 +93,10 @@ Core 为每个本地 Runner 准备 Python 虚拟环境。[自动分组](./plugin
 [project]
 name = "astrbot-plugin-greeting"
 version = "1.0.0"
-dependencies = ["astrbot-sdk==0.0.1a1"]
+dependencies = ["astrbot-plugin-sdk==0.0.1a1"]
 ```
 
-也可以在 `requirements.txt` 中单独写一行 `astrbot-sdk==0.0.1a1`。
+也可以在 `requirements.txt` 中单独写一行 `astrbot-plugin-sdk==0.0.1a1`。
 Core 优先读取非空的静态 `project.dependencies` 列表。列表缺失或为空时，
 才读取 `requirements.txt`。两份依赖不会合并，动态声明的依赖会被拒绝。
 插件虚拟环境不继承 Core 的 `site-packages`。请声明插件直接使用的其他第三方包，

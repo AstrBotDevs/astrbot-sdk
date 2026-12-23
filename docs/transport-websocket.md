@@ -48,7 +48,7 @@ implemented by a future non-Python SDK (`runtime.language`).
 ## Runner CLI
 
 ```
-python -m astrbot_sdk.runtime --ws ws://core:6195 --plugin-root .
+python -m astrbot_plugin.runtime --ws ws://core:6195 --plugin-root .
 ASTRBOT_RUNNER_TOKEN=<token>  # env, never argv (keeps it out of ps)
 ```
 

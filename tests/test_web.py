@@ -8,17 +8,17 @@ from pathlib import Path
 
 import pytest
 
-from astrbot_sdk.runtime import StdioPluginClient
-from astrbot_sdk.web import WebRequestInfo
+from astrbot_plugin.runtime import StdioPluginClient
+from astrbot_plugin.web import WebRequestInfo
 from tests.test_stdio_transport import write_plugin
 
 PLUGIN = """
-from astrbot_sdk import Star
-from astrbot_sdk.web import WebResponse
+from astrbot_plugin import Star
+from astrbot_plugin.web import WebResponse
 
 
 class TestPlugin(Star):
-    from astrbot_sdk import on
+    from astrbot_plugin import on
 
     def __init__(self, ctx):
         super().__init__(ctx)
@@ -134,7 +134,7 @@ async def test_web_routes_end_to_end(tmp_path: Path) -> None:
         assert chunks == [b"data: 0\n\n", b"data: 1\n\n", b"data: 2\n\n"]
 
         # Method not allowed and unknown route fail clearly.
-        from astrbot_sdk.errors import RemotePluginError
+        from astrbot_plugin.errors import RemotePluginError
 
         with pytest.raises(RemotePluginError, match="not allowed"):
             _ = [
@@ -159,8 +159,8 @@ async def test_web_routes_end_to_end(tmp_path: Path) -> None:
 
 
 HELPER_PLUGIN = """
-from astrbot_sdk import Star
-from astrbot_sdk.web import (
+from astrbot_plugin import Star
+from astrbot_plugin.web import (
     WebResponse,
     error_response,
     file_response,
@@ -286,8 +286,8 @@ async def test_web_helpers_and_starlette(tmp_path: Path) -> None:
 
 
 def test_route_pattern_validation() -> None:
-    from astrbot_sdk.errors import InvalidPluginDefinition
-    from astrbot_sdk.web import WebService
+    from astrbot_plugin.errors import InvalidPluginDefinition
+    from astrbot_plugin.web import WebService
 
     service = WebService(None)
     service._validate_route("/api/items/<item_id>")

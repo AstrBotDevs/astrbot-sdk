@@ -12,12 +12,12 @@ from unittest.mock import AsyncMock
 import pytest
 import yaml
 
-from astrbot_sdk.agents import ImageInput
-from astrbot_sdk.assets import AssetRef
-from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-from astrbot_sdk.context import PluginContext, PluginInfo, PluginRuntimeKind
-from astrbot_sdk.errors import InvalidRequest
-from astrbot_sdk.events import (
+from astrbot_plugin.agents import ImageInput
+from astrbot_plugin.assets import AssetRef
+from astrbot_plugin.capabilities import CapabilityGrant, CapabilitySet
+from astrbot_plugin.context import PluginContext, PluginInfo, PluginRuntimeKind
+from astrbot_plugin.errors import InvalidRequest
+from astrbot_plugin.events import (
     UMO,
     IncomingMessage,
     MessageEvent,
@@ -25,7 +25,7 @@ from astrbot_sdk.events import (
     PlatformInfo,
     Sender,
 )
-from astrbot_sdk.message_components import (
+from astrbot_plugin.message_components import (
     Face,
     Forward,
     Image,
@@ -33,11 +33,11 @@ from astrbot_sdk.message_components import (
     Plain,
     UnknownSegment,
 )
-from astrbot_sdk.messages import MessageChain
-from astrbot_sdk.messages import MessageChain as _MC  # noqa: F401
-from astrbot_sdk.protocol.codec import decode_message_chain, encode_message_chain
-from astrbot_sdk.runtime import StdioPluginClient
-from astrbot_sdk.services import prepare_outbound_chain
+from astrbot_plugin.messages import MessageChain
+from astrbot_plugin.messages import MessageChain as _MC  # noqa: F401
+from astrbot_plugin.protocol.codec import decode_message_chain, encode_message_chain
+from astrbot_plugin.runtime import StdioPluginClient
+from astrbot_plugin.services import prepare_outbound_chain
 
 
 def make_event() -> MessageEvent:
@@ -397,8 +397,8 @@ async def test_runner_auto_uploads_bytes_before_yield(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Star, on
-from astrbot_sdk.message_components import Image
+from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.message_components import Image
 
 class TestPlugin(Star):
     @on.command("pic")

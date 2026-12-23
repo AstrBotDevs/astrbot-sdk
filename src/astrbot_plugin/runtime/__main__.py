@@ -11,7 +11,7 @@ from .ws_runner import RUNNER_TOKEN_ENV, serve_ws_plugin
 
 def main() -> None:
     """Run the AstrBot SDK plugin Runner CLI."""
-    parser = argparse.ArgumentParser(prog="astrbot-sdk-runner")
+    parser = argparse.ArgumentParser(prog="python -m astrbot_plugin.runtime")
     transport = parser.add_mutually_exclusive_group(required=True)
     transport.add_argument(
         "--stdio",

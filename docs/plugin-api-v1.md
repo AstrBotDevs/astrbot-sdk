@@ -19,14 +19,14 @@
 ## 加载入口
 
 SDK 插件使用 `metadata.yaml` v2 和 `runtime.entrypoint` 指定 `Star`
-子类。SDK 的公开类型和装饰器由 `astrbot_sdk` 提供。
+子类。SDK 的公开类型和装饰器由 `astrbot_plugin` 提供。
 
-`astrbot_sdk.Star` 是 SDK 插件基类。迁移进程内插件时，使用下文的映射替换 `filter`、`AstrMessageEvent` 等接口。
+`astrbot_plugin.Star` 是 SDK 插件基类。迁移进程内插件时，使用下文的映射替换 `filter`、`AstrMessageEvent` 等接口。
 
 ## 最小插件
 
 ```python
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 
 class HelloPlugin(Star):
@@ -44,19 +44,19 @@ class HelloPlugin(Star):
 高频入口从顶层导出：
 
 ```python
-from astrbot_sdk import MessageEvent, MessageResult, Star, PluginContext, UMO, hooks, lifecycle, on
+from astrbot_plugin import MessageEvent, MessageResult, Star, PluginContext, UMO, hooks, lifecycle, on
 ```
 
 领域类型从稳定子模块导入：
 
 ```python
-from astrbot_sdk.events import MessageType, SenderRole
-from astrbot_sdk.message_components import At, Image, Plain, Record, Reply
-from astrbot_sdk.messages import MessageChain
-from astrbot_sdk.results import EventResult, Propagation
+from astrbot_plugin.events import MessageType, SenderRole
+from astrbot_plugin.message_components import At, Image, Plain, Record, Reply
+from astrbot_plugin.messages import MessageChain
+from astrbot_plugin.results import EventResult, Propagation
 ```
 
-`astrbot_sdk` 中未记录为 public 的模块不属于兼容承诺。新版插件不导入 `astrbot.core.*`。
+`astrbot_plugin` 中未记录为 public 的模块不属于兼容承诺。新版插件不导入 `astrbot.core.*`。
 
 ## Star
 
@@ -96,7 +96,7 @@ Core 读取这份文件生成后台表单，并把用户填写的值保存到 Ho
 ```python
 from typing import TypedDict
 
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 
 class GreetingConfig(TypedDict):
@@ -238,8 +238,8 @@ on.message(
 ```
 
 ```python
-from astrbot_sdk import MessageEvent, on
-from astrbot_sdk.events import MessageType
+from astrbot_plugin import MessageEvent, on
+from astrbot_plugin.events import MessageType
 
 
 @on.message(
@@ -283,7 +283,7 @@ from typing import Annotated
 
 from pydantic import Field
 
-from astrbot_sdk import on
+from astrbot_plugin import on
 
 
 @on.tool(name="get_weather", description="Get weather for a city")
@@ -297,7 +297,7 @@ async def get_weather(
 需要调用上下文时，显式声明 `ToolCallContext` 注入参数：
 
 ```python
-from astrbot_sdk.tools import ToolCallContext
+from astrbot_plugin.tools import ToolCallContext
 
 
 @on.tool(name="audit_query", description="Query the audit service")
@@ -321,8 +321,8 @@ async def audit_query(
 ## Lifecycle
 
 ```python
-from astrbot_sdk import lifecycle
-from astrbot_sdk.lifecycle import ConfigChangedEvent, ShutdownEvent
+from astrbot_plugin import lifecycle
+from astrbot_plugin.lifecycle import ConfigChangedEvent, ShutdownEvent
 
 
 @lifecycle.startup
@@ -391,8 +391,8 @@ async def shutdown(self, event: ShutdownEvent) -> None:
 Host 立即转发首段，随后只合并相邻的同类增量。达到段数上限、窗口到期、切换类型或正常结束时，Host 发出已缓冲的内容。单段超过 1,024 个字符时直接转发。请按顺序处理内容，避免依赖分片的数量或边界。
 
 ```python
-from astrbot_sdk import hooks
-from astrbot_sdk.llm import ChatChunk
+from astrbot_plugin import hooks
+from astrbot_plugin.llm import ChatChunk
 
 
 @hooks.llm_chunk(batching="light")
@@ -429,13 +429,13 @@ async def observe(self, chunk: ChatChunk) -> None:
 | `request.append_user_content(content)` | 追加字符串、`TextPart`、`ImagePart` 或 `AudioPart` |
 | `request.append_context(message)` | 追加一条 `user` 或 `assistant` 消息，不能携带工具调用或工具调用 ID |
 
-系统提示词和原有历史均只读。`Message`、`TextPart`、`ImagePart`、`AudioPart` 从 `astrbot_sdk.conversations` 导入。追加图片、音频需使用 `AssetRef`，可以复用输入中的引用或先用 `ctx.assets.upload()` 上传。
+系统提示词和原有历史均只读。`Message`、`TextPart`、`ImagePart`、`AudioPart` 从 `astrbot_plugin.conversations` 导入。追加图片、音频需使用 `AssetRef`，可以复用输入中的引用或先用 `ctx.assets.upload()` 上传。
 
 上述修改适用于 AstrBot 原生 Agent。第三方 Agent 的提供商和模型由对应运行时管理，调用 `set_provider()` 或 `set_model()` 会导致 Host 拒绝整批修改。第三方 Agent 对附加内容和历史的支持取决于适配器。
 
 ```python
-from astrbot_sdk import hooks
-from astrbot_sdk.hooks import LLMRequest
+from astrbot_plugin import hooks
+from astrbot_plugin.hooks import LLMRequest
 
 
 @hooks.llm_request(priority=10)
@@ -456,8 +456,8 @@ async def add_instruction(self, request: LLMRequest) -> None:
 ### 修改工具参数
 
 ```python
-from astrbot_sdk import hooks
-from astrbot_sdk.hooks import ToolCall
+from astrbot_plugin import hooks
+from astrbot_plugin.hooks import ToolCall
 
 
 @hooks.before_tool_call()
@@ -634,7 +634,7 @@ MessageLike = (
 出站发送 `Reply` 时仅引用原消息，若要发送其中的图片，请显式传入相应的 `Image`。
 
 ```python
-from astrbot_sdk.message_components import Image, Reply
+from astrbot_plugin.message_components import Image, Reply
 
 quoted_images = [
     part
@@ -648,8 +648,8 @@ quoted_images = [
 未知入站消息段转换为只读 `UnknownSegment`，保留段类型和可安全序列化的公开字段。第一阶段不能把 `UnknownSegment` 用于出站消息。
 
 ```python
-from astrbot_sdk.message_components import Image, Plain
-from astrbot_sdk.messages import MessageChain
+from astrbot_plugin.message_components import Image, Plain
+from astrbot_plugin.messages import MessageChain
 
 
 message = MessageChain(
@@ -719,12 +719,12 @@ class MessageResult(EventResult):
     quote: bool
 ```
 
-直接返回或 `yield` 一个 `MessageLike` 时，SDK 构造 `Propagation.CONTINUE` 的 `MessageResult`。也可以直接提交 `MessageResult`。这里使用的是处理器返回类型，发送前 Hook 收到的可编辑对象定义在 `astrbot_sdk.hooks` 中。
+直接返回或 `yield` 一个 `MessageLike` 时，SDK 构造 `Propagation.CONTINUE` 的 `MessageResult`。也可以直接提交 `MessageResult`。这里使用的是处理器返回类型，发送前 Hook 收到的可编辑对象定义在 `astrbot_plugin.hooks` 中。
 
 ```python
-from astrbot_sdk import MessageResult
-from astrbot_sdk.message_components import Plain
-from astrbot_sdk.messages import MessageChain
+from astrbot_plugin import MessageResult
+from astrbot_plugin.message_components import Plain
+from astrbot_plugin.messages import MessageChain
 
 yield MessageResult(message=MessageChain(Plain("你好")), quote=True)
 ```
@@ -827,7 +827,7 @@ Host 按版本和依赖顺序启动插件，并保护被依赖的提供方；可
 
 ```python
 from typing import Protocol
-from astrbot_sdk import Star, lifecycle, service_contract
+from astrbot_plugin import Star, lifecycle, service_contract
 
 @service_contract("lookup")
 class Lookup(Protocol):
@@ -888,7 +888,7 @@ Host 错误通过 stdio 和 WebSocket 映射为相同的 SDK 异常。
 
 | 旧版 | 新版 |
 | --- | --- |
-| `astrbot.api.star.Star` | `astrbot_sdk.Star` |
+| `astrbot.api.star.Star` | `astrbot_plugin.Star` |
 | `self.context` | `self.context`（`PluginContext`） |
 | `AstrMessageEvent` | `MessageEvent` |
 | `filter.command` | `on.command` |
@@ -926,13 +926,13 @@ Host 错误通过 stdio 和 WebSocket 映射为相同的 SDK 异常。
 ## 判断模型、会话 Agent 与交互
 
 `ctx.decision.ask(questions, state=..., provider_id=...)` 批量返回判断结果。
-Question / Answer 类型位于 `astrbot_sdk.decision`，支持 choice、boolean、score。
+Question / Answer 类型位于 `astrbot_plugin.decision`，支持 choice、boolean、score。
 单题可用 `choose()` 或 `yes_no()`。省略 Provider ID 时使用 Core 配置的默认
 判断模型。声明 `decision.ask`。
 
 `ctx.agent.run_turn(input_message=[PlainInput("你好")])` 向当前聊天
 提交一轮，沿用会话配置。声明 `agent.run`。输入、输出及运行事件类型位于
-`astrbot_sdk.agents`。图片和文件输入使用 HTTP(S) URL 或上传后得到的
+`astrbot_plugin.agents`。图片和文件输入使用 HTTP(S) URL 或上传后得到的
 `AssetRef`。默认继承同一 UMO 下当前事件的身份。也可以传
 `source_event=event` 显式指定来源，省略 `umo` 时使用该事件的 UMO。
 显式指定的事件须由 Host 提供，且仍处于处理期间。
@@ -956,7 +956,7 @@ ID，`history` 是 JSON 字符串。使用 `append_message(content, cid=cid)`
 `conversation.write`。
 
 `Button`、`ActionRow`、`CallbackAction`、`UrlAction` 位于
-`astrbot_sdk.message_components`。用 `@on.button_action("plugin:action")`
+`astrbot_plugin.message_components`。用 `@on.button_action("plugin:action")`
 接收按钮点击，并通过 `event.get_button_interaction()` 读取数据。SDK
 插件可在 `metadata.yaml` 的 `views` 中声明 `name`、`target`、
 `version` 和 `actions`，资源入口为 `views/<name>/index.html`。
@@ -968,4 +968,4 @@ ID，`history` 是 JSON 字符串。使用 `append_message(content, cid=cid)`
 `await ctx.get_locale()` 按当前消息的配置快照获取 bot 回复语言，后台调用时采用默认配置。
 也可指定 UMO。`session.locale` 默认授予，无需在 `metadata.yaml` 中声明。
 `hooks.agent_end` 可以接收
-`astrbot_sdk.hooks.AgentEnd`，包含结束原因、错误和可空的最终模型响应。
+`astrbot_plugin.hooks.AgentEnd`，包含结束原因、错误和可空的最终模型响应。

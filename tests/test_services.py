@@ -8,10 +8,10 @@ from typing import Any
 import pytest
 import yaml
 
-from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-from astrbot_sdk.context import PluginContext, PluginInfo, PluginRuntimeKind
-from astrbot_sdk.errors import CapabilityDenied, InvalidRequest, RemotePluginError
-from astrbot_sdk.events import (
+from astrbot_plugin.capabilities import CapabilityGrant, CapabilitySet
+from astrbot_plugin.context import PluginContext, PluginInfo, PluginRuntimeKind
+from astrbot_plugin.errors import CapabilityDenied, InvalidRequest, RemotePluginError
+from astrbot_plugin.events import (
     UMO,
     IncomingMessage,
     MessageEvent,
@@ -19,10 +19,10 @@ from astrbot_sdk.events import (
     PlatformInfo,
     Sender,
 )
-from astrbot_sdk.message_components import Plain
-from astrbot_sdk.messages import MessageChain
-from astrbot_sdk.runtime import StdioPluginClient
-from astrbot_sdk.runtime.loader import load_plugin
+from astrbot_plugin.message_components import Plain
+from astrbot_plugin.messages import MessageChain
+from astrbot_plugin.runtime import StdioPluginClient
+from astrbot_plugin.runtime.loader import load_plugin
 
 
 def make_context(
@@ -200,7 +200,7 @@ def test_loader_grants_default_capabilities_and_data_dir(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("hello")
@@ -239,7 +239,7 @@ async def test_stdio_end_to_end_services_and_typed_params(tmp_path: Path) -> Non
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 class TestPlugin(Star):
     @on.command("greet")
@@ -313,7 +313,7 @@ async def test_stdio_rejects_unsupported_command_param_type(tmp_path: Path) -> N
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("bad")

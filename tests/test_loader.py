@@ -6,15 +6,15 @@ from pathlib import Path
 import pytest
 import yaml
 
-from astrbot_sdk.capabilities import CapabilitySet
-from astrbot_sdk.context import PluginRuntimeKind
-from astrbot_sdk.errors import (
+from astrbot_plugin.capabilities import CapabilitySet
+from astrbot_plugin.context import PluginRuntimeKind
+from astrbot_plugin.errors import (
     CapabilityDenied,
     InvalidHandlerResult,
     InvalidPluginDefinition,
     InvalidRequest,
 )
-from astrbot_sdk.events import (
+from astrbot_plugin.events import (
     UMO,
     IncomingMessage,
     MessageEvent,
@@ -22,10 +22,10 @@ from astrbot_sdk.events import (
     PlatformInfo,
     Sender,
 )
-from astrbot_sdk.message_components import Plain
-from astrbot_sdk.messages import MessageChain
-from astrbot_sdk.results import MessageResult, Propagation
-from astrbot_sdk.runtime import load_plugin
+from astrbot_plugin.message_components import Plain
+from astrbot_plugin.messages import MessageChain
+from astrbot_plugin.results import MessageResult, Propagation
+from astrbot_plugin.runtime import load_plugin
 
 
 def write_plugin(
@@ -90,7 +90,7 @@ async def test_immediate_reply_requires_an_active_event_and_grant(
     write_plugin(
         root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("send")
@@ -120,8 +120,8 @@ async def test_loads_plugin_and_preserves_yield_resume_boundary(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, lifecycle, on
-from astrbot_sdk.results import Propagation
+from astrbot_plugin import Star, lifecycle, on
+from astrbot_plugin.results import Propagation
 
 class TestPlugin(Star):
     @lifecycle.startup
@@ -181,7 +181,7 @@ async def test_coroutine_message_like_return_is_normalized(
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("ping")
@@ -203,7 +203,7 @@ async def test_command_without_event_keeps_ambient_context(tmp_path: Path) -> No
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("greet")
@@ -230,7 +230,7 @@ def test_relative_imports_are_scoped_to_plugin_namespace(tmp_path: Path) -> None
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 from .helper import VALUE
 
 class TestPlugin(Star):
@@ -251,13 +251,13 @@ def test_namespace_spec_mirrors_real_package(tmp_path: Path) -> None:
     # plugin's root module; a spec without origin/search locations breaks it.
     import sys
 
-    from astrbot_sdk.runtime.loader import _install_namespace
+    from astrbot_plugin.runtime.loader import _install_namespace
 
     plugin_root = tmp_path / "spec_plugin"
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star
+from astrbot_plugin import Star
 
 class TestPlugin(Star):
     pass
@@ -287,7 +287,7 @@ def test_required_capability_must_be_granted(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.message()
@@ -312,7 +312,7 @@ def test_denied_optional_capability_disables_handler(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("ping")
@@ -336,7 +336,7 @@ def test_handler_capability_must_be_declared(tmp_path: Path) -> None:
     write_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, on
+from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.message()

@@ -93,7 +93,7 @@ Runner 导入插件前，Host 先发送 `initialize` 请求。
 }
 ```
 
-Runner 选择双方支持的 RPC 协议版本，并检查实际加载的 `astrbot-sdk` 版本
+Runner 选择双方支持的 RPC 协议版本，并检查实际加载的 `astrbot-plugin-sdk` 版本
 是否在 Core 声明的 `sdk_versions` 范围内。超出范围时，系统会记录警告并继续尝试加载插件。
 Runner 在成功响应的 `sdk_version` 字段中上报实际加载的包版本。
 
