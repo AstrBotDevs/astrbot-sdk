@@ -74,7 +74,7 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | `ctx.data_dir`、`ctx.storage.data_dir` | 同一个 `Path`。本地插件由 Core 按安装目录分配，外部 Runner 自行管理 |
 | `ctx.storage.get/set/delete/has/clear` | 读写、检查和清空当前插件的 KV 数据 |
 | `ctx.storage.keys/iter_items/count` | 列出当前插件的键名、按键名升序遍历键值对和查询条目数量 |
-| `ctx.assets.upload/download/temporary/release` | 在 Runner 与 Host 之间传输附件，指定保存时间或主动释放 |
+| `ctx.assets.upload/retain/download/temporary/release` | 传输附件、在 Host 留存副本、指定保存时间或主动释放 |
 | `lifecycle.*` | 当前插件的加载、配置更新和卸载 |
 | `on.command` | 处理用户明确调用的插件命令 |
 | `event.plain_result`、`event.image_result`、`event.chain_result` | 为当前消息事件构造回复 Result |
@@ -232,6 +232,9 @@ class PluginStorage:
     async def count(self) -> int: ...
 
 
+AssetLifetime = Literal["persistent", "event", "temporary"] | timedelta
+
+
 class AssetService:
     async def upload(
         self,
@@ -239,7 +242,11 @@ class AssetService:
         *,
         filename: str | None = None,
         media_type: str | None = None,
-        lifetime: Literal["persistent", "event", "temporary"] | timedelta = "persistent",
+        lifetime: AssetLifetime = "persistent",
+    ) -> AssetRef: ...
+
+    async def retain(
+        self, asset: AssetRef, *, lifetime: AssetLifetime = "persistent"
     ) -> AssetRef: ...
 
     async def download(self, asset: AssetRef) -> Path: ...
@@ -256,7 +263,9 @@ class AssetService:
 
 `AssetRef` 可以通过 stdio 或 WebSocket 传输。SDK 在序列化 Result 或主动消息时自动上传本地文件和 bytes，协议中只传 `AssetRef`，不传 Runner 本地路径。
 
-`upload()` 默认持久保存，需提前释放时调用 `await ctx.assets.release(ref)`。指定 `lifetime="event"` 仅用于当前事件，`"temporary"` 保存一小时，正值 `datetime.timedelta` 可指定其他时长。`async with ctx.assets.temporary(...)` 使用一小时的有效期，并在退出时主动释放。详见[资产使用示例](plugin-api-v1.md#资产生命周期)。
+`retain()` 将当前事件的附件或本插件已有的资产保存在 Host 上，返回独立的新引用，原引用的有效期不变。
+
+`upload()` 和 `retain()` 默认持久保存，需提前释放时调用 `await ctx.assets.release(ref)`。指定 `lifetime="event"` 仅用于当前事件，`"temporary"` 保存一小时，正值 `datetime.timedelta` 可指定其他时长。`async with ctx.assets.temporary(...)` 使用一小时的有效期，并在退出时主动释放。详见[资产使用示例](plugin-api-v1.md#资产生命周期)。
 
 ### 消息
 

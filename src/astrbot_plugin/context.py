@@ -43,6 +43,7 @@ _EVENT_MEDIA_OPERATIONS = frozenset(
     {
         ("assets.transfer", "stat"),
         ("assets.transfer", "read"),
+        ("assets.transfer", "retain"),
         ("assets.transfer", "release"),
         ("message.wait", "register"),
     }
