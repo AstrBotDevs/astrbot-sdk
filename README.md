@@ -13,6 +13,35 @@ class Hello(Star):
         yield event.plain_result("Hello!")
 ```
 
+The package ships inline Python types. Select the interpreter that has the
+SDK installed in your editor and annotate injected parameters to get member
+completion inside handlers. This example uses the `llm.observe` capability.
+
+```python
+from astrbot_plugin import Star, hooks
+
+
+class Inspector(Star):
+    @hooks.llm_request()
+    async def inspect_request(self, request: hooks.LLMRequest) -> None:
+        message = request.input
+        self.logger.debug("Received %s input", message.role)
+        if isinstance(message.content, tuple):
+            for part in message.content:
+                if part.type == "text":
+                    self.logger.debug("Received %d text characters", len(part.text))
+```
+
+Follow `self.context.llm.generate` to the
+[public service protocols](./src/astrbot_plugin/services/contracts.py) for
+method signatures and documentation. You can also use these protocols to
+[test a plugin helper with a local fake](./docs/capabilities-v1.md#在本地测试服务调用).
+
+See [the plugin type checks](./tests/typing/plugin.py) for typed hook, tool,
+streaming and Agent examples. To check changes to the SDK, run
+`uv run --with pyright pyright` and
+`uv run --with pyright pyright --verifytypes astrbot_plugin` from this repository.
+
 This alpha requires Python 3.12+. Local Runners use virtual environments that
 do not inherit Core's site-packages. By default, Core installs its own version
 of `astrbot-plugin-sdk` in each environment, including the one used by the

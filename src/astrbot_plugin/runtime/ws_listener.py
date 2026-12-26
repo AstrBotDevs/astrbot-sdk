@@ -41,10 +41,12 @@ class WSPluginListener:
             logger: Logger for listener diagnostics.
         """
         self.host = host
-        self.port = port
+        self.port: int = port
         self.authenticate = authenticate
         self.on_connection = on_connection
-        self.logger = logger or logging.getLogger("astrbot.plugin_ws_listener")
+        self.logger: logging.Logger = logger or logging.getLogger(
+            "astrbot.plugin_ws_listener"
+        )
         self._server: Any = None
 
     async def start(self) -> None:

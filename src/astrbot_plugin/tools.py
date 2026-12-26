@@ -4,8 +4,17 @@ import inspect
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Annotated, Any, ClassVar, get_args, get_origin, get_type_hints
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    get_args,
+    get_origin,
+    get_type_hints,
+    overload,
+)
 
+from . import context
 from .errors import InvalidPluginDefinition
 from .events import UMO, MessageEvent
 from .protocol_registry import register_protocol_dataclass
@@ -24,7 +33,7 @@ class ToolCallContext:
     id: str
     umo: UMO | None = None
     event: MessageEvent | None = None
-    ctx: Any = None
+    ctx: context.PluginContext[Any] | None = None
 
 
 @register_protocol_dataclass
@@ -185,7 +194,7 @@ def _description_of(handler: Callable[..., Any]) -> str | None:
 class ToolService:
     """Register and remove dynamic LLM tools at runtime."""
 
-    def __init__(self, ctx: Any) -> None:
+    def __init__(self, ctx: context.PluginContext[Any]) -> None:
         """Initialize the service.
 
         Args:
@@ -193,20 +202,27 @@ class ToolService:
         """
         self._ctx = ctx
 
+    @overload
+    async def register(
+        self, tool: Tool | ToolHandler, handler: None = None
+    ) -> ToolRef: ...
+
+    @overload
+    async def register(self, tool: ToolDefinition, handler: ToolHandler) -> ToolRef: ...
+
     async def register(
         self,
-        tool: ToolDefinition | ToolHandler,
+        tool: Tool | ToolDefinition | ToolHandler,
         handler: ToolHandler | None = None,
     ) -> ToolRef:
         """Register one dynamic tool with the Host agent.
 
-        The common case takes only the handler: the tool name defaults to its
-        ``__name__``, the description to the first paragraph of its docstring,
-        and the parameter schema is derived from its type annotations. Pass an
-        explicit ToolDefinition to override any of these.
+        Pass a Tool instance, an async handler, or a ToolDefinition paired
+        with an async handler. For a standalone handler, the SDK infers the
+        name, description and parameter schema from the function.
 
         Args:
-            tool: Tool definition, or the handler itself.
+            tool: A Tool instance, a handler, or a tool definition.
             handler: Async callable implementing the tool, required when the
                 first argument is a ToolDefinition. It may declare a leading
                 ToolCallContext injection parameter.
@@ -234,8 +250,8 @@ class ToolService:
                 ),
                 params=instance.params if instance.params is not None else (),
             )
-        elif handler is None:
-            if not callable(tool) or isinstance(tool, ToolDefinition):
+        elif not isinstance(tool, ToolDefinition):
+            if handler is not None or not callable(tool):
                 raise InvalidPluginDefinition(
                     "register requires a handler, a Tool, or a ToolDefinition"
                 )

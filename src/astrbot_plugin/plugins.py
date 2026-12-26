@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .context import PluginContext, PluginInfo
@@ -11,7 +11,7 @@ _INSPECT_CAPABILITY = "plugin.inspect"
 class PluginRegistryService:
     """Read public metadata of installed plugins."""
 
-    def __init__(self, ctx: PluginContext) -> None:
+    def __init__(self, ctx: PluginContext[Any]) -> None:
         """Initialize the service.
 
         Args:

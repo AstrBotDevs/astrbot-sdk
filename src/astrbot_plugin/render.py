@@ -33,7 +33,7 @@ class TextRenderOptions:
 class RenderService:
     """Render HTML templates or text into images hosted by the Host."""
 
-    def __init__(self, ctx: PluginContext) -> None:
+    def __init__(self, ctx: PluginContext[Any]) -> None:
         """Initialize the service.
 
         Args:

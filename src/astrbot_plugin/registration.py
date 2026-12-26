@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Any, get_args
+from typing import Any, Final, get_args
 
 from .errors import (
     DuplicateHandlerID,
@@ -232,6 +232,7 @@ class _OnNamespace:
         priority: int = 0,
         id: str | None = None,
     ) -> Callable[[HandlerT], HandlerT]:
+        """Register a command. Declare an optional ``event: MessageEvent`` first."""
         normalized_path = _normalize_command_path(path)
         normalized_aliases = tuple(_normalize_command_path(alias) for alias in aliases)
         parent = normalized_path.rpartition(" ")[0]
@@ -296,6 +297,7 @@ class _OnNamespace:
         id: str | None = None,
         description: str | None = None,
     ) -> Callable[[HandlerT], HandlerT]:
+        """Receive matching messages as ``event: MessageEvent``."""
         _validate_handler_id(id)
         regex_pattern: str | None = None
         regex_flags = 0
@@ -394,7 +396,11 @@ class _HooksNamespace:
         id: str | None = None,
         description: str | None = None,
     ) -> Callable[[HandlerT], HandlerT]:
-        """Hook before an LLM request is sent."""
+        """Inspect or edit ``request: hooks.LLMRequest`` before the model call.
+
+        Declare ``event: MessageEvent | None`` before ``request`` if needed.
+        The current message is available as ``request.input``.
+        """
         spec = _hook_spec(
             HandlerKind.HOOK_LLM_REQUEST,
             priority=priority,
@@ -412,6 +418,8 @@ class _HooksNamespace:
         description: str | None = None,
     ) -> Callable[[HandlerT], HandlerT]:
         """Observe read-only text and reasoning deltas during model streaming.
+
+        Annotate the injected ``chunk`` with ``astrbot_plugin.llm.ChatChunk``.
 
         Args:
             batching: Host batching profile for this observer. Light favors
@@ -446,7 +454,7 @@ class _HooksNamespace:
         id: str | None = None,
         description: str | None = None,
     ) -> Callable[[HandlerT], HandlerT]:
-        """Hook after an LLM response is received."""
+        """Inspect or edit the model reply as ``response: hooks.LLMResponse``."""
         spec = _hook_spec(
             HandlerKind.HOOK_LLM_RESPONSE,
             priority=priority,
@@ -462,7 +470,7 @@ class _HooksNamespace:
         id: str | None = None,
         description: str | None = None,
     ) -> Callable[[HandlerT], HandlerT]:
-        """Observe a read-only tool call before it executes."""
+        """Observe the read-only ``call: hooks.ToolCall`` before it executes."""
         spec = _hook_spec(
             HandlerKind.HOOK_TOOL_CALL,
             priority=priority,
@@ -478,7 +486,7 @@ class _HooksNamespace:
         id: str | None = None,
         description: str | None = None,
     ) -> Callable[[HandlerT], HandlerT]:
-        """Hook after a tool call completes."""
+        """Inspect or edit ``result: hooks.ToolResult`` after a tool call."""
         spec = _hook_spec(
             HandlerKind.HOOK_TOOL_RESULT,
             priority=priority,
@@ -494,7 +502,7 @@ class _HooksNamespace:
         id: str | None = None,
         description: str | None = None,
     ) -> Callable[[HandlerT], HandlerT]:
-        """Hook before a message is sent."""
+        """Edit the outgoing chain through ``result: hooks.MessageResult``."""
         spec = _hook_spec(
             HandlerKind.HOOK_MESSAGE_RESULT,
             priority=priority,
@@ -542,7 +550,7 @@ class _HooksNamespace:
         id: str | None = None,
         description: str | None = None,
     ) -> Callable[[HandlerT], HandlerT]:
-        """Hook when an agent run finishes (observe only)."""
+        """Observe ``end: hooks.AgentEnd`` when an agent run finishes."""
         spec = _hook_spec(
             HandlerKind.HOOK_AGENT_END,
             priority=priority,
@@ -574,7 +582,7 @@ class _HooksNamespace:
         id: str | None = None,
         description: str | None = None,
     ) -> Callable[[HandlerT], HandlerT]:
-        """Hook notified when a plugin handler raises during an event."""
+        """Receive ``error: hooks.PluginError`` when a plugin handler raises."""
         spec = _hook_spec(
             HandlerKind.HOOK_PLUGIN_ERROR,
             priority=priority,
@@ -616,9 +624,9 @@ class _HooksNamespace:
         return lambda handler: _attach_handler_spec(handler, spec)
 
 
-hooks = _HooksNamespace()
+hooks: Final = _HooksNamespace()
 
-on = _OnNamespace()
+on: Final = _OnNamespace()
 
 
 def _description_for(handler: Callable[..., Any]) -> str | None:

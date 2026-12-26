@@ -34,6 +34,11 @@ exclude = ["/data"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 
+[tool.pyright]
+include = ["src/astrbot_plugin", "examples", "tests/typing"]
+strict = ["tests/typing"]
+pythonVersion = "3.12"
+
 [tool.ruff]
 line-length = 88
 target-version = "py312"

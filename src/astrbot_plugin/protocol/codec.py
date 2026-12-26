@@ -326,11 +326,11 @@ def encode_message_event(event: MessageEvent) -> dict[str, JSONValue]:
         "timestamp": message.timestamp.isoformat(),
         "command": command,
         "is_wake": event.is_wake,
-        "source_token": event._source_token,
+        "source_token": event._state.source_token,
         "extra": event.get_extra(),
     }
     # v1 get_message_str() falls back to the chain when this field is absent.
-    text = event._message_str
+    text = event._state.message_str
     if text is None or len(text) <= 32 or text != message.chain.text:
         payload["message_str"] = text
     return payload
@@ -664,9 +664,12 @@ def _decode_segment(data: Mapping[str, Any], depth: int = 0) -> MessageSegment:
             nodes_data = data["nodes"]
             if not isinstance(nodes_data, list):
                 raise TypeError
-            nodes = [_decode_segment(item, depth + 1) for item in nodes_data]
-            if not all(isinstance(node, Node) for node in nodes):
-                raise TypeError
+            nodes: list[Node] = []
+            for item in nodes_data:
+                node = _decode_segment(item, depth + 1)
+                if not isinstance(node, Node):
+                    raise TypeError
+                nodes.append(node)
             return Nodes(nodes=nodes)
         if segment_type == "Unknown":
             decoded_data = decode_value(data.get("data", {}))

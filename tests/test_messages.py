@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -68,6 +69,41 @@ def test_event_results_and_stop() -> None:
     assert event.stop().propagation is Propagation.STOP
     assert event.message.type is MessageType.GROUP
     assert event.get_message_str() == "hello"
+
+
+def test_event_replacement_preserves_snapshot_and_resets_pending_writes() -> None:
+    event = replace(
+        make_event(),
+        _source_token="host-token",
+        _extra={"key": "snapshot"},
+        _message_str="",
+    )
+    event.set_extra("key", "pending")
+    next_event = replace(event, _source_token="next-token")
+
+    assert next_event == event
+    assert next_event._source_token == "next-token"
+    assert event._source_token == "host-token"
+    assert event.get_extra("key") == "pending"
+    assert next_event.get_extra("key") == "snapshot"
+    assert next_event._extra_writes == {}
+    assert next_event.get_message_str() == ""
+    assert replace(next_event, _message_str=None).get_message_str() == "hello"
+    assert next_event != replace(next_event, _extra={})
+    assert "host-token" not in repr(event)
+    with pytest.raises(FrozenInstanceError):
+        setattr(event, "is_wake", True)
+
+
+def test_event_accepts_legacy_positional_snapshot_arguments() -> None:
+    base = make_event()
+    event = MessageEvent(
+        base.umo, base.message, base.platform, None, True, "host", {"key": 1}, "text"
+    )
+    assert event.is_wake
+    assert event._source_token == "host"
+    assert event.get_extra() == {"key": 1}
+    assert event.get_message_str() == "text"
 
 
 @pytest.mark.parametrize(

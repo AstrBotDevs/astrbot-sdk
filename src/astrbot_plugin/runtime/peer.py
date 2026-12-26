@@ -26,7 +26,7 @@ RemoteErrorFactory = Callable[[str, str], RemoteError]
 
 # Each ACK advances one step through (frame limit, byte watermark). The last
 # step holds for the rest of the stream. All streams start with one frame.
-STREAM_WINDOWS = {
+STREAM_WINDOWS: dict[tuple[str, str], tuple[tuple[int, int], ...]] = {
     ("llm.generate", "generate_stream"): ((8, 32 * 1024),),
     ("llm.observe", "stream_chunks"): ((8, 32 * 1024),),
     ("agent.run", "events"): ((16, 32 * 1024), (128, 256 * 1024)),
@@ -148,14 +148,15 @@ class Peer:
             task = asyncio.create_task(self._run_inbound_request(frame))
             self._inbound[frame.id] = task
             # A newly created task may be cancelled before its first instruction.
-            task.add_done_callback(lambda _, key=frame.id: self._inbound.pop(key, None))
+            request_id = frame.id
+            task.add_done_callback(lambda _: self._inbound.pop(request_id, None))
             return True
 
         if isinstance(frame, CancelFrame):
-            task = self._inbound.get(frame.id)
-            if task is None:
+            pending = self._inbound.get(frame.id)
+            if pending is None:
                 return False
-            task.cancel()
+            pending.cancel()
             return True
 
         return False

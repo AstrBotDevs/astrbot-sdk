@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from astrbot_plugin.runtime import StdioPluginClient
-from astrbot_plugin.web import WebRequestInfo
+from astrbot_plugin.web import WebRequestInfo, normalize_web_result
 from tests.test_stdio_transport import write_plugin
 
 PLUGIN = """
@@ -283,6 +283,12 @@ async def test_web_helpers_and_starlette(tmp_path: Path) -> None:
         assert body == b"xy"
     finally:
         await client.close()
+
+
+async def test_sync_generator_route_streams_each_chunk() -> None:
+    info, chunks = await normalize_web_result(item for item in ("a", b"b", {"c": 1}))
+    assert info.status == 200
+    assert [chunk async for chunk in chunks] == [b"a", b"b", b'{"c": 1}']
 
 
 def test_route_pattern_validation() -> None:

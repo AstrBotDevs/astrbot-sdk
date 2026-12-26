@@ -73,7 +73,7 @@ class FileTicket:
         """
         if not isinstance(name, str) or not re.fullmatch(r"[a-f0-9]{32}\.part", name):
             raise InvalidRequest("invalid file transfer ticket")
-        self.path = directory / name
+        self.path: Path = directory / name
 
     @classmethod
     def issue(cls, directory: Path) -> FileTicket:
@@ -129,7 +129,7 @@ class FileTicket:
                 | getattr(os, "O_NONBLOCK", 0)
             )
             if consume and os.name == "nt":
-                flags |= os.O_TEMPORARY
+                flags |= getattr(os, "O_TEMPORARY")
             handle = os.fdopen(
                 os.open(self.path, flags | getattr(os, "O_BINARY", 0)), "rb"
             )

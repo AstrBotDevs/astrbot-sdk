@@ -21,7 +21,7 @@ class PluginStorage:
     ``data_dir`` are separate from KV entries.
     """
 
-    def __init__(self, ctx: PluginContext, data_dir: Path) -> None:
+    def __init__(self, ctx: PluginContext[Any], data_dir: Path) -> None:
         """Initialize the storage service.
 
         Args:
@@ -119,11 +119,12 @@ class PluginStorage:
                 raise InvalidRequest("storage cursor did not advance")
             for key, value in page["items"]:
                 yield key, value
+                del value
             if not page["has_more"]:
                 return
             after = cursor
             # Release the previous page and its last value before the next RPC.
-            del page, value
+            del page
 
     async def count(self) -> int:
         """Return the number of keys belonging to this plugin."""

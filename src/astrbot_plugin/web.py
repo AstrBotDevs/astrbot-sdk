@@ -18,14 +18,17 @@ import inspect
 import json as json_module
 import mimetypes
 import re
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, overload
 
 from .errors import InvalidPluginDefinition
 from .file_transfer import FileChunks
 from .protocol_registry import register_protocol_dataclass
+
+if TYPE_CHECKING:
+    from .context import PluginContext
 
 _WEB_CAPABILITY = "web.route"
 
@@ -75,16 +78,16 @@ class WebRouteRegistration:
 class WebRequest:
     """Request facade handed to route handlers."""
 
-    def __init__(self, info: WebRequestInfo, ctx: Any) -> None:
+    def __init__(self, info: WebRequestInfo, ctx: PluginContext[Any]) -> None:
         self._info = info
         self._ctx = ctx
-        self.method = info.method
-        self.path = info.path
-        self.path_params = dict(info.path_params)
-        self.headers = dict(info.headers)
-        self.username = info.username
-        self.client_host = info.client_host
-        self.query = _QueryMultiDict(info.query)
+        self.method: str = info.method
+        self.path: str = info.path
+        self.path_params: dict[str, str] = dict(info.path_params)
+        self.headers: dict[str, str] = dict(info.headers)
+        self.username: str | None = info.username
+        self.client_host: str | None = info.client_host
+        self.query: _QueryMultiDict = _QueryMultiDict(info.query)
         self._body_cache: bytes | None = None
 
     async def body(self) -> bytes:
@@ -147,6 +150,18 @@ class _QueryMultiDict:
     def __init__(self, pairs: tuple[tuple[str, str], ...]) -> None:
         self._pairs = list(pairs)
 
+    @overload
+    def get(self, key: str, *, type: None = None) -> str | None: ...
+
+    @overload
+    def get[D](self, key: str, default: D, type: None = None) -> str | D: ...
+
+    @overload
+    def get[T](self, key: str, *, type: Callable[[str], T]) -> T | None: ...
+
+    @overload
+    def get[D, T](self, key: str, default: D, type: Callable[[str], T]) -> T | D: ...
+
     def get(self, key: str, default: Any = None, type: Callable | None = None) -> Any:
         for item_key, item_value in reversed(self._pairs):
             if item_key != key:
@@ -183,9 +198,9 @@ class WebResponse:
         content_type: str | None = None,
         _stream: Any = None,
     ) -> None:
-        self.body = body.encode() if isinstance(body, str) else body
+        self.body: bytes = body.encode() if isinstance(body, str) else body
         self.status = status
-        self.headers = dict(headers or {})
+        self.headers: dict[str, str] = dict(headers or {})
         if content_type is not None:
             self.headers.setdefault("content-type", content_type)
         self._stream = _stream
@@ -294,23 +309,20 @@ def file_response(
     )
 
 
+async def _iterate_sync[T](content: Iterable[T]) -> AsyncIterator[T]:
+    for item in content:
+        yield item
+
+
 def stream_response(
-    content: Any,
+    content: Iterable[str | bytes | bytearray] | AsyncIterable[str | bytes | bytearray],
     *,
     content_type: str = "text/event-stream",
     status_code: int = 200,
     headers: Mapping[str, str] | None = None,
 ) -> WebResponse:
     """Build a streaming response from a sync or async iterable."""
-    if hasattr(content, "__aiter__"):
-        stream = content
-    else:
-
-        async def iterate() -> AsyncIterator[Any]:
-            for item in content:
-                yield item
-
-        stream = iterate()
+    stream = content if isinstance(content, AsyncIterable) else _iterate_sync(content)
     return WebResponse(
         status=status_code,
         headers=headers,
@@ -385,9 +397,9 @@ async def normalize_web_result(
         )
 
         return info, chunks
-    if inspect.isasyncgen(result) or (
-        inspect.isgenerator(result) or hasattr(result, "__aiter__")
-    ):
+    if inspect.isgenerator(result):
+        result = _iterate_sync(result)
+    if isinstance(result, AsyncIterable):
         info = WebResponseInfo(status=200, headers={})
 
         async def streaming() -> AsyncIterator[bytes]:
@@ -415,7 +427,7 @@ class WebService:
 
     _ROUTE_PARAM_RE = re.compile(r"<(?:(path):)?([A-Za-z_][A-Za-z0-9_]*)>")
 
-    def __init__(self, ctx: Any) -> None:
+    def __init__(self, ctx: PluginContext[Any]) -> None:
         self._ctx = ctx
         self.routes: list[WebRouteRegistration] = []
 
@@ -433,12 +445,12 @@ class WebService:
                 "use <name> or <path:name> segments"
             )
 
-    def route(
+    def route[HandlerT: Callable[..., Any]](
         self,
         path: str,
         methods: tuple[str, ...] | list[str] = ("GET",),
         description: str = "",
-    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    ) -> Callable[[HandlerT], HandlerT]:
         """Register one HTTP route served through the pipeline.
 
         Paths use the dashboard route syntax: `<name>` matches one path
@@ -448,7 +460,7 @@ class WebService:
             raise ValueError("web route paths must start with '/'")
         self._validate_route(path)
 
-        def decorator(handler: Callable[..., Any]) -> Callable[..., Any]:
+        def decorator(handler: HandlerT) -> HandlerT:
             self.routes.append(
                 WebRouteRegistration(
                     route=path,

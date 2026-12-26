@@ -8,7 +8,7 @@ type JSONValue = (
 _PROTOCOL_DATACLASSES: dict[str, type] = {}
 
 
-def register_protocol_dataclass(cls: type) -> type:
+def register_protocol_dataclass[T](cls: type[T]) -> type[T]:
     """Register one frozen dataclass for generic protocol serialization.
 
     The wire format uses the class name, so registered names are part of the

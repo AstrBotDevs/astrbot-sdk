@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .errors import DecisionError as DecisionError
 from .protocol_registry import JSONValue, register_protocol_dataclass
@@ -66,7 +66,7 @@ type DecisionState = str | list[JSONValue] | dict[str, JSONValue]
 
 
 class DecisionService:
-    def __init__(self, ctx: PluginContext) -> None:
+    def __init__(self, ctx: PluginContext[Any]) -> None:
         self._ctx = ctx
 
     async def ask(

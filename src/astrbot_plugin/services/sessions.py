@@ -6,7 +6,7 @@ import contextlib
 import logging
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..errors import InvalidRequest, NotFound
 from ..events import MessageEvent
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 _SESSION_WAIT_CAPABILITY = "message.wait"
 
-logger = logging.getLogger(__name__)
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 class SessionFilter(abc.ABC):
@@ -158,7 +158,7 @@ class SessionWait:
 class SessionService:
     """Linear multi-turn waits on inbound session messages."""
 
-    def __init__(self, ctx: PluginContext) -> None:
+    def __init__(self, ctx: PluginContext[Any]) -> None:
         """Initialize the session service.
 
         Args:

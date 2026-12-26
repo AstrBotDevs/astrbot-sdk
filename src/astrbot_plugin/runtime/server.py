@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import inspect
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -41,8 +41,9 @@ from ..registration import (
     HandlerRegistration,
     _is_message_event_annotation,
 )
-from ..resources import scan_skills
+from ..resources import SkillSpec, scan_skills
 from ..results import Propagation
+from ..services import SessionService
 from ..tools import tool_params_schema
 from .compatibility import check_sdk_version
 from .loader import LoadedPlugin, load_plugin
@@ -154,7 +155,7 @@ class PluginServer:
             transport: Ordered channel connected to the Host.
             data_dir: Local path assigned by the process launcher, never by RPC.
         """
-        self.plugin_root = plugin_root.resolve()
+        self.plugin_root: Path = plugin_root.resolve()
         self._data_dir = data_dir
         self._transport = transport
         self.loaded_plugin: LoadedPlugin | None = None
@@ -223,10 +224,14 @@ class PluginServer:
                             else self._run_invocation(frame, acknowledgements)
                         )
                         self._invocations[frame.id] = (task, acknowledgements)
+
                         # A cancellation can arrive before the coroutine starts.
-                        task.add_done_callback(
-                            lambda _, key=frame.id: self._invocations.pop(key, None)
-                        )
+                        def forget_invocation(
+                            _: asyncio.Task[None], key: str = frame.id
+                        ) -> None:
+                            self._invocations.pop(key, None)
+
+                        task.add_done_callback(forget_invocation)
                     elif await self._peer.receive(frame):
                         continue
                     elif isinstance(frame, AckFrame):
@@ -294,7 +299,7 @@ class PluginServer:
             if self.loaded_plugin is None or self._initializing:
                 raise InvalidRequest("Runner is not initialized")
             return encode_value(
-                await self.loaded_plugin.instance.context.service._dispatch(
+                await self.loaded_plugin._service_registry._dispatch(
                     decode_value(dict(frame.params))
                 )
             )
@@ -320,7 +325,7 @@ class PluginServer:
             return ResponseFrame(
                 id=frame.id,
                 result=encode_value(result),
-                event_extra=call.event._extra_writes
+                event_extra=call.event._state.extra_writes
                 if call.event is not None
                 else None,
             )
@@ -341,7 +346,7 @@ class PluginServer:
             return ResponseFrame(
                 id=frame.id,
                 result=encode_value(result),
-                event_extra=event._extra_writes
+                event_extra=event._state.extra_writes
                 if event is not None and frame.params.get("stage") != "llm_chunk"
                 else None,
             )
@@ -365,7 +370,7 @@ class PluginServer:
             return None
         raise InvalidRequest(f"unknown Runner method: {frame.method}")
 
-    def _session_service(self) -> Any:
+    def _session_service(self) -> SessionService:
         """Return the loaded plugin's session service.
 
         Raises:
@@ -374,7 +379,10 @@ class PluginServer:
         loaded = self.loaded_plugin
         if loaded is None:
             raise InvalidRequest("Runner is not initialized")
-        return loaded.instance.context.sessions
+        sessions = loaded.instance.context.sessions
+        if not isinstance(sessions, SessionService):
+            raise InvalidRequest("session service is unavailable")
+        return sessions
 
     async def _initialize(self, frame: RequestFrame) -> dict[str, Any]:
         """Load and start the plugin after protocol negotiation.
@@ -483,12 +491,12 @@ class PluginServer:
                 )
 
             handshake_ctx = loaded.instance.context
-            skills = ()
+            skills: tuple[SkillSpec, ...] = ()
             if (
                 frame.params.get("remote") is True
                 and "skill.provide" in handshake_ctx.capabilities
             ):
-                sources = {}
+                sources: dict[tuple[str, str], str] = {}
                 skills = await asyncio.to_thread(
                     scan_skills, self.plugin_root, loaded.metadata.name, sources=sources
                 )
@@ -513,7 +521,7 @@ class PluginServer:
                     for route in handshake_ctx.web.routes
                 ],
                 "capabilities": list(handshake_ctx.capabilities),
-                **handshake_ctx.service._manifest(),
+                **loaded._service_registry._manifest(),
             }
         finally:
             self._initializing = False
@@ -665,7 +673,9 @@ class PluginServer:
                                 ResponseFrame(
                                     id=frame.id,
                                     result={"return": encoded},
-                                    event_extra=event._extra_writes if event else None,
+                                    event_extra=event._state.extra_writes
+                                    if event
+                                    else None,
                                 )
                             )
                         except _FrameTooLarge:
@@ -679,7 +689,7 @@ class PluginServer:
                             id=frame.id,
                             sequence=sequence,
                             result=encoded,
-                            event_extra=event._extra_writes
+                            event_extra=event._state.extra_writes
                             if stopped and event
                             else None,
                         )
@@ -694,7 +704,9 @@ class PluginServer:
             await self._send(
                 ResponseFrame(
                     id=frame.id,
-                    event_extra=event._extra_writes if event is not None else None,
+                    event_extra=event._state.extra_writes
+                    if event is not None
+                    else None,
                 )
             )
         except asyncio.CancelledError:
@@ -717,7 +729,7 @@ class PluginServer:
         capability_id: str,
         operation: str,
         payload: Mapping[str, Any],
-    ) -> AsyncIterator[Any]:
+    ) -> AsyncGenerator[Any, None]:
         """Call a Host capability as a flow-controlled stream.
 
         Requesting the next item acknowledges the previous one. Model chunks

@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any
+from typing import Any, overload
 
 _CAPABILITY_ID_PATTERN = re.compile(r"^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+$")
 
@@ -30,6 +30,7 @@ class CapabilitySet(Mapping[str, CapabilityGrant]):
         self,
         grants: Mapping[str, CapabilityGrant] | Iterable[CapabilityGrant] = (),
     ) -> None:
+        values: Iterable[CapabilityGrant]
         if isinstance(grants, Mapping):
             values = grants.values()
         else:
@@ -51,11 +52,20 @@ class CapabilitySet(Mapping[str, CapabilityGrant]):
     def has(self, capability_id: str) -> bool:
         return capability_id in self._grants
 
-    def get(
+    @overload
+    def get(self, capability_id: str) -> CapabilityGrant | None: ...
+
+    @overload
+    def get(self, capability_id: str, default: CapabilityGrant) -> CapabilityGrant: ...
+
+    @overload
+    def get[T](self, capability_id: str, default: T) -> CapabilityGrant | T: ...
+
+    def get[T](
         self,
         capability_id: str,
-        default: CapabilityGrant | None = None,
-    ) -> CapabilityGrant | None:
+        default: T | None = None,
+    ) -> CapabilityGrant | T | None:
         return self._grants.get(capability_id, default)
 
     def __getitem__(self, capability_id: str) -> CapabilityGrant:

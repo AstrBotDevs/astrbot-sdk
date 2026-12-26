@@ -117,13 +117,19 @@ class PluginClient:
             start_timeout: Initialization deadline in seconds. Defaults to timeout.
             on_protocol_error: Notify the channel owner if frame decoding fails.
         """
-        self.plugin_root = plugin_root.resolve() if plugin_root is not None else None
+        self.plugin_root: Path | None = (
+            plugin_root.resolve() if plugin_root is not None else None
+        )
         self._connect = transport if callable(transport) else None
         self._transport = None if callable(transport) else transport
         self._on_protocol_error = on_protocol_error
-        self.start_timeout = start_timeout if start_timeout is not None else timeout
+        self.start_timeout: float = (
+            start_timeout if start_timeout is not None else timeout
+        )
         self.timeout = timeout
-        self.logger = logger or logging.getLogger("astrbot.plugin_runner")
+        self.logger: logging.Logger = logger or logging.getLogger(
+            "astrbot.plugin_runner"
+        )
         self.capability_handler = capability_handler
         self.handshake: PluginHandshake | None = None
         self.astrbot_version: str | None = None
@@ -299,7 +305,7 @@ class PluginClient:
                     if stopped:
                         completed = True
                         if event is not None and frame.event_extra:
-                            event._extra_writes.update(frame.event_extra)
+                            event._state.extra_writes.update(frame.event_extra)
                     yield result
                     if stopped:
                         return
@@ -321,7 +327,7 @@ class PluginClient:
                             raise InvalidRequest("invalid handler return frame")
                         yield decode_result(frame.result["return"])
                     if event is not None and frame.event_extra:
-                        event._extra_writes.update(frame.event_extra)
+                        event._state.extra_writes.update(frame.event_extra)
                     return
                 elif isinstance(frame, ErrorFrame):
                     completed = True
@@ -632,7 +638,7 @@ class PluginClient:
 
         def consume_response(frame: ResponseFrame) -> None:
             if event is not None and frame.event_extra:
-                event._extra_writes.update(frame.event_extra)
+                event._state.extra_writes.update(frame.event_extra)
 
         return await peer.request(
             method,
@@ -678,7 +684,7 @@ class PluginClient:
         result = await self.capability_handler(grant, operation, payload)
         if inspect.isasyncgen(result) or isinstance(result, AsyncIterator):
             # The Runner signals support. Only the Host selects the limits.
-            windows = ()
+            windows: tuple[tuple[int, int], ...] = ()
             if frame.params.get("pipelined") is True:
                 windows = STREAM_WINDOWS.get((capability_id, operation), ())
             return await self._stream_capability_result(

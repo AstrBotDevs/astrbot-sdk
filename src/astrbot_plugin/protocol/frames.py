@@ -91,6 +91,7 @@ def encode_frame(frame: ProtocolFrame) -> bytes:
     Raises:
         InvalidRequest: The frame contains a value that JSON cannot represent.
     """
+    data: dict[str, object]
     if isinstance(frame, RequestFrame):
         data = {
             "type": "request",

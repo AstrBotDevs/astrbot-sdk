@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, get_type_hints
 
 import pytest
 import yaml
@@ -23,6 +23,7 @@ from astrbot_plugin.message_components import Plain
 from astrbot_plugin.messages import MessageChain
 from astrbot_plugin.runtime import StdioPluginClient
 from astrbot_plugin.runtime.loader import load_plugin
+from astrbot_plugin.services import contracts
 
 
 def make_context(
@@ -44,6 +45,31 @@ def make_context(
         data_dir=data_dir or Path("."),
         _host_capability_invoker=invoker,
     )
+
+
+def test_context_exposes_each_service_through_its_public_protocol() -> None:
+    """Catch missing methods when an implementation grows a public API."""
+    ctx = make_context()
+    interfaces = {
+        name: annotation
+        for name, annotation in get_type_hints(PluginContext).items()
+        if getattr(annotation, "__module__", None) == contracts.__name__
+    }
+    assert set(interfaces.values()) == {
+        getattr(contracts, n) for n in contracts.__all__
+    }
+
+    def public_methods(cls: type) -> set[str]:
+        return {
+            name
+            for name, item in vars(cls).items()
+            if not name.startswith("_") and callable(item)
+        }
+
+    for name, interface in interfaces.items():
+        assert Protocol in interface.__bases__
+        implementation = type(getattr(ctx, name))
+        assert public_methods(interface) == public_methods(implementation), name
 
 
 @pytest.mark.asyncio

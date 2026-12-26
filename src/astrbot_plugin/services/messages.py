@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..events import UMO
 from ..messages import MessageLike, to_message_chain
-from .assets import prepare_outbound_chain
 
 if TYPE_CHECKING:
     from ..context import PluginContext
@@ -23,7 +22,7 @@ class SendReceipt:
 class MessageService:
     """Send messages outside the current event Pipeline."""
 
-    def __init__(self, ctx: PluginContext) -> None:
+    def __init__(self, ctx: PluginContext[Any]) -> None:
         """Initialize the message service.
 
         Args:
@@ -44,6 +43,8 @@ class MessageService:
         Raises:
             CapabilityDenied: ``message.send`` was not granted.
         """
+        from .assets import prepare_outbound_chain
+
         chain = await prepare_outbound_chain(
             to_message_chain(content),
             self._ctx.assets,

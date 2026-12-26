@@ -37,6 +37,7 @@ from ..events import MessageEvent
 from ..file_transfer import FileChunks
 from ..lifecycle import ConfigChangedEvent, ShutdownEvent
 from ..messages import to_message_chain
+from ..plugin_service import PluginServiceRegistry
 from ..registration import (
     HandlerKind,
     HandlerRegistration,
@@ -47,6 +48,7 @@ from ..results import EventResult, MessageResult, Propagation
 from ..services import prepare_outbound_chain
 from ..star import Star
 from ..tools import ToolCallContext
+from ..web import WebRequestInfo
 from .metadata import PluginMetadata, load_metadata
 
 
@@ -205,13 +207,23 @@ class LoadedPlugin:
             registration.id: registration for registration in self.registrations
         }
 
+    @property
+    def _service_registry(self) -> PluginServiceRegistry:
+        """Access lifecycle and dispatch operations reserved for the Runner."""
+        registry = self.instance.context.service
+        if not isinstance(registry, PluginServiceRegistry):
+            raise InvalidRequest("plugin service registry is unavailable")
+        return registry
+
     def get_handler(self, handler_id: str) -> HandlerRegistration:
         try:
             return self._registrations_by_id[handler_id]
         except KeyError as exc:
             raise NotFound(f"handler not found: {handler_id}") from exc
 
-    async def invoke_web(self, request: Any) -> AsyncGenerator[dict, None]:
+    async def invoke_web(
+        self, request: WebRequestInfo
+    ) -> AsyncGenerator[dict[str, Any], None]:
         """Invoke one web route handler and stream the response.
 
         Yields the response info first, then body chunks, for the Host to
@@ -244,7 +256,9 @@ class LoadedPlugin:
         async for chunk in chunks:
             yield {"chunk": chunk}
 
-    async def invoke_skill(self, name: str, path: str) -> AsyncGenerator[dict, None]:
+    async def invoke_skill(
+        self, name: str, path: str
+    ) -> AsyncGenerator[dict[str, Any], None]:
         """Stream a file advertised in this connection's Skill manifest.
 
         Args:
@@ -273,7 +287,7 @@ class LoadedPlugin:
         path: str | None = None,
         *,
         digests: bool = False,
-    ) -> AsyncGenerator[dict, None]:
+    ) -> AsyncGenerator[dict[str, Any], None]:
         """Serve View metadata or stream one declared file."""
         from ..views import read_icon, read_view_file, view_manifest
 
@@ -339,7 +353,7 @@ class LoadedPlugin:
     async def start(self) -> None:
         if self._started:
             return
-        service = self.instance.context.service
+        service = self._service_registry
         service._starting = True
         try:
             await self._invoke_lifecycle(HandlerKind.LIFECYCLE_STARTUP)
@@ -519,7 +533,9 @@ class LoadedPlugin:
             prepared = await prepare_outbound_chain(
                 result.message,
                 ctx.assets,
-                lifetime="event" if event and event._source_token else "persistent",
+                lifetime="event"
+                if event and event._state.source_token
+                else "persistent",
             )
             if prepared is not result.message:
                 return MessageResult(

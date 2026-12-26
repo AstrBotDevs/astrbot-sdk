@@ -1,22 +1,18 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
-from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import Any, overload
 
-from .errors import CapabilityDenied, InvalidRequest
+from ._event import _EventCompatibility
+from .chatui import ViewResult
 from .message_components import ButtonInteraction, Image, MediaSource, UIInteraction
 from .messages import MessageChain, MessageLike, to_message_chain
 from .protocol_registry import JSONValue
 from .results import EventResult, MessageResult, Propagation
-
-if TYPE_CHECKING:
-    from .chatui import ViewResult
 
 
 class MessageType(StrEnum):
@@ -84,8 +80,8 @@ class CommandInvocation:
         )
 
 
-@dataclass(frozen=True, slots=True)
-class MessageEvent:
+@dataclass(frozen=True, slots=True, init=False)
+class MessageEvent(_EventCompatibility):
     """One incoming message with its routing and invocation context."""
 
     umo: UMO
@@ -93,37 +89,29 @@ class MessageEvent:
     platform: PlatformInfo
     command: CommandInvocation | None = None
     is_wake: bool = False
-    _source_token: str | None = field(default=None, repr=False, compare=False)
-    _extra: dict[str, JSONValue] = field(default_factory=dict, repr=False)
-    _message_str: str | None = field(default=None, repr=False)
-    _extra_writes: dict[str, JSONValue] = field(
-        default_factory=dict, init=False, repr=False, compare=False
-    )
+
+    @overload
+    def get_extra(
+        self, key: None = None, default: object = None
+    ) -> dict[str, JSONValue]: ...
+
+    @overload
+    def get_extra(self, key: str) -> JSONValue: ...
+
+    @overload
+    def get_extra[T](self, key: str, default: T) -> JSONValue | T: ...
 
     def get_extra(self, key: str | None = None, default: Any = None) -> Any:
         """Read a public extra from this invocation's local event snapshot."""
-        if key is None:
-            return deepcopy({**self._extra, **self._extra_writes})
-        if key in self._extra_writes:
-            return deepcopy(self._extra_writes[key])
-        if key in self._extra:
-            return deepcopy(self._extra[key])
-        return default
+        return self._state.get_extra(key, default)
 
     def set_extra(self, key: str, value: JSONValue) -> None:
         """Queue a public extra to write back after the invocation succeeds."""
-        if not isinstance(key, str):
-            raise TypeError("event extra keys must be strings")
-        try:
-            self._extra_writes[key] = json.loads(json.dumps(value, allow_nan=False))
-        except (TypeError, ValueError) as exc:
-            raise ValueError("event extra values must be JSON serializable") from exc
+        self._state.set_extra(key, value)
 
     def get_message_str(self) -> str:
         """Return Core's processed text, with the raw chain as a local fallback."""
-        return (
-            self.message.chain.text if self._message_str is None else self._message_str
-        )
+        return self._state.get_message_str(self.message)
 
     def chain_result(
         self,
@@ -183,27 +171,10 @@ class MessageEvent:
             InvalidRequest: This event is not active or its reference expired.
             CapabilityDenied: The plugin lacks the message.send grant.
         """
-        from .context import _AMBIENT_EVENT
-        from .services.assets import prepare_outbound_chain
-
-        binding = _AMBIENT_EVENT.get()
-        if binding is None or binding[1] is not self:
-            raise InvalidRequest("reply requires the active message event")
-        ctx = binding[0]
-        if not ctx.capabilities.has("message.send"):
-            raise CapabilityDenied("message.send was not granted")
-        if not self._source_token:
-            raise InvalidRequest("reply requires an active Host event")
-        chain = await prepare_outbound_chain(
-            to_message_chain(content), ctx.assets, lifetime="event"
-        )
-        await ctx._invoke_capability(
-            "message.send",
-            "reply",
-            {"source_token": self._source_token, "message": chain, "quote": quote},
-        )
+        await self._state.reply(self, content, quote=quote)
 
     def get_button_interaction(self) -> ButtonInteraction | None:
+        """Return the first button interaction in this message, if present."""
         return next(
             (
                 part
@@ -214,6 +185,7 @@ class MessageEvent:
         )
 
     def get_ui_interaction(self) -> UIInteraction | None:
+        """Return the first UI interaction in this message, if present."""
         return next(
             (part for part in self.message.chain if isinstance(part, UIInteraction)),
             None,
@@ -228,11 +200,10 @@ class MessageEvent:
         title: str = "",
     ) -> ViewResult:
         """Create a named card or replace the card initiating this action."""
-        from .chatui import ViewResult
-
         if name is None and self.get_ui_interaction() is None:
             raise ValueError("updating a view requires a UI interaction")
         return ViewResult(data=data, name=name, text=text, title=title)
 
     def stop(self) -> EventResult:
+        """Stop propagation to subsequent message handlers."""
         return EventResult(propagation=Propagation.STOP)

@@ -1,4 +1,4 @@
-from . import lifecycle, on
+from . import hooks, lifecycle, on
 from ._version import __version__
 from .context import PluginContext
 from .errors import ServiceUnavailableError
@@ -22,6 +22,7 @@ __all__ = [
     "SessionFilter",
     "UMO",
     "__version__",
+    "hooks",
     "lifecycle",
     "on",
 ]

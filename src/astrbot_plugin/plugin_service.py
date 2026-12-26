@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 
 class _Handle:
-    def __init__(self, ctx: PluginContext, descriptor: dict[str, Any]) -> None:
+    def __init__(self, ctx: PluginContext[Any], descriptor: dict[str, Any]) -> None:
         self._ctx = ctx
         self._descriptor = descriptor
 
@@ -41,7 +41,7 @@ class _Handle:
 class PluginServiceRegistry:
     """Expose async contracts across the Runner boundary using SDK values."""
 
-    def __init__(self, ctx: PluginContext) -> None:
+    def __init__(self, ctx: PluginContext[Any]) -> None:
         self._ctx = ctx
         self._starting = False
         self._services: dict[str, dict[str, Any]] = {}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Generator, Sequence
+from collections.abc import AsyncGenerator, Generator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from .assets import AssetRef
 from .errors import InvalidRequest
 from .events import UMO, MessageEvent
-from .message_components import File, Image, Plain, Record, Video
+from .message_components import File, Image, MessageSegment, Plain, Record, Video
 from .messages import MessageChain
 from .protocol_registry import JSONValue, register_protocol_dataclass
 
@@ -52,14 +52,14 @@ type InputComponent = PlainInput | ImageInput | FileInput
 @register_protocol_dataclass
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PlainOutput:
-    type: ClassVar[str] = "plain"
+    type: ClassVar[Literal["plain"]] = "plain"
     text: str
 
 
 @register_protocol_dataclass
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ReasoningOutput:
-    type: ClassVar[str] = "reasoning"
+    type: ClassVar[Literal["reasoning"]] = "reasoning"
     text: str | None = None
     redacted: bool = False
 
@@ -67,14 +67,14 @@ class ReasoningOutput:
 @register_protocol_dataclass
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ImageOutput:
-    type: ClassVar[str] = "image"
+    type: ClassVar[Literal["image"]] = "image"
     source: AssetRef | str | None
 
 
 @register_protocol_dataclass
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FileOutput:
-    type: ClassVar[str] = "file"
+    type: ClassVar[Literal["file"]] = "file"
     source: AssetRef | str | None
     name: str | None = None
 
@@ -82,21 +82,21 @@ class FileOutput:
 @register_protocol_dataclass
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AudioOutput:
-    type: ClassVar[str] = "audio"
+    type: ClassVar[Literal["audio"]] = "audio"
     source: AssetRef | str | None
 
 
 @register_protocol_dataclass
 @dataclass(frozen=True, slots=True, kw_only=True)
 class VideoOutput:
-    type: ClassVar[str] = "video"
+    type: ClassVar[Literal["video"]] = "video"
     source: AssetRef | str | None
 
 
 @register_protocol_dataclass
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ExtensionOutput:
-    type: ClassVar[str] = "extension"
+    type: ClassVar[Literal["extension"]] = "extension"
     namespace: str
     name: str
     value: JSONValue
@@ -208,7 +208,7 @@ class TurnResult:
 class TurnStarted:
     """Execution acquired its serial slot."""
 
-    type: ClassVar[str] = "turn.started"
+    type: ClassVar[Literal["turn.started"]] = "turn.started"
 
 
 @register_protocol_dataclass
@@ -216,7 +216,7 @@ class TurnStarted:
 class TurnPrepared:
     """Presentation metadata without the model system prompt."""
 
-    type: ClassVar[str] = "turn.prepared"
+    type: ClassVar[Literal["turn.prepared"]] = "turn.prepared"
     user_prompt: str
     model: str
     provider_id: str | None = None
@@ -230,7 +230,7 @@ class TurnPrepared:
 class TextDelta:
     """Append text to one content position in an assistant message."""
 
-    type: ClassVar[str] = "text.delta"
+    type: ClassVar[Literal["text.delta"]] = "text.delta"
     message_id: str
     part_index: int
     text: str
@@ -241,7 +241,7 @@ class TextDelta:
 class ReasoningDelta:
     """Append readable reasoning to one message content position."""
 
-    type: ClassVar[str] = "reasoning.delta"
+    type: ClassVar[Literal["reasoning.delta"]] = "reasoning.delta"
     message_id: str
     part_index: int
     text: str
@@ -252,7 +252,7 @@ class ReasoningDelta:
 class MessageCompleted:
     """An authoritative full message snapshot replacing earlier deltas."""
 
-    type: ClassVar[str] = "message.completed"
+    type: ClassVar[Literal["message.completed"]] = "message.completed"
     message_id: str
     content: tuple[OutputComponent, ...]
     status: TurnStatus = TurnStatus.COMPLETED
@@ -263,7 +263,7 @@ class MessageCompleted:
 class OutputReady:
     """A prepared user-facing output, independent of platform delivery success."""
 
-    type: ClassVar[str] = "output.ready"
+    type: ClassVar[Literal["output.ready"]] = "output.ready"
     target_umo: UMO
     source: Literal["tool", "reply"]
     content: tuple[OutputComponent, ...]
@@ -274,7 +274,7 @@ class OutputReady:
 class RequestStarted:
     """One provider method invocation, not a hidden HTTP attempt."""
 
-    type: ClassVar[str] = "request.started"
+    type: ClassVar[Literal["request.started"]] = "request.started"
     request_id: str
     provider_id: str | None = None
     model: str
@@ -287,7 +287,7 @@ class RequestStarted:
 class RequestFinished:
     """The observed outcome and usage of one provider invocation."""
 
-    type: ClassVar[str] = "request.finished"
+    type: ClassVar[Literal["request.finished"]] = "request.finished"
     request_id: str
     status: TurnStatus
     usage: RuntimeTokenUsage | None = None
@@ -300,7 +300,7 @@ class RequestFinished:
 class ToolStarted:
     """Actual executor entry after validation and plugin hooks."""
 
-    type: ClassVar[str] = "tool.started"
+    type: ClassVar[Literal["tool.started"]] = "tool.started"
     execution_id: str
     call_id: str
     name: str
@@ -312,7 +312,7 @@ class ToolStarted:
 class ToolProgress:
     """Append or replace an executor output preview."""
 
-    type: ClassVar[str] = "tool.progress"
+    type: ClassVar[Literal["tool.progress"]] = "tool.progress"
     execution_id: str
     mode: Literal["append", "replace"]
     content: tuple[OutputComponent, ...]
@@ -323,7 +323,7 @@ class ToolProgress:
 class ToolFinished:
     """Observed executor settlement, without claims about descendants."""
 
-    type: ClassVar[str] = "tool.finished"
+    type: ClassVar[Literal["tool.finished"]] = "tool.finished"
     execution_id: str
     call_id: str
     status: TurnStatus
@@ -338,7 +338,7 @@ class ToolFinished:
 class ToolRejected:
     """A tool call rejected before executor entry."""
 
-    type: ClassVar[str] = "tool.rejected"
+    type: ClassVar[Literal["tool.rejected"]] = "tool.rejected"
     call_id: str
     name: str
     arguments: dict[str, JSONValue]
@@ -351,7 +351,7 @@ class ToolRejected:
 class UsageUpdated:
     """Replace the turn usage and execution metric snapshots."""
 
-    type: ClassVar[str] = "usage.updated"
+    type: ClassVar[Literal["usage.updated"]] = "usage.updated"
     usage: TurnUsage
     metrics: ExecutionMetrics
 
@@ -361,7 +361,7 @@ class UsageUpdated:
 class TurnFinished:
     """Terminal result after runtime hooks and history handling."""
 
-    type: ClassVar[str] = "turn.finished"
+    type: ClassVar[Literal["turn.finished"]] = "turn.finished"
     result: TurnResult
 
 
@@ -414,7 +414,7 @@ class AgentSessionStatus:
 
 def chain_from_content(content: Sequence[OutputComponent]) -> MessageChain:
     """Convert deliverable Agent output to an SDK message chain."""
-    parts = []
+    parts: list[MessageSegment] = []
     for part in content:
         if isinstance(part, PlainOutput):
             parts.append(Plain(part.text))
@@ -443,7 +443,7 @@ class InputReceipt:
 class AgentRun:
     """A handle to one Host-owned turn, valid for this Runner connection."""
 
-    def __init__(self, ctx: PluginContext, run_id: str) -> None:
+    def __init__(self, ctx: PluginContext[Any], run_id: str) -> None:
         self._ctx = ctx
         self.id = run_id
 
@@ -455,7 +455,7 @@ class AgentRun:
     async def result(self) -> TurnResult:
         return await self._call("result")
 
-    def events(self) -> AsyncIterator[RuntimeEvent]:
+    def events(self) -> AsyncGenerator[RuntimeEvent, None]:
         """Replay execution events, then follow the turn until it finishes."""
         return self._ctx._invoke_capability_stream(
             "agent.run", "events", {"run_id": self.id}
@@ -490,7 +490,7 @@ class AgentRun:
 
 
 class AgentService:
-    def __init__(self, ctx: PluginContext) -> None:
+    def __init__(self, ctx: PluginContext[Any]) -> None:
         self._ctx = ctx
 
     async def run_turn(
@@ -521,16 +521,17 @@ class AgentService:
             raise InvalidRequest(
                 "agent.run requires a UMO, source event, or conversation ID"
             )
+        source_id: str | None
         if source_event is not None:
-            if not source_event._source_token:
+            if not source_event._state.source_token:
                 raise InvalidRequest("source event must come from the Host")
             if source_event.umo != target:
                 raise InvalidRequest("source event belongs to another UMO")
-            source_id = source_event._source_token
+            source_id = source_event._state.source_token
         else:
             event = self._ctx._ambient_event()
             source_id = (
-                event._source_token
+                event._state.source_token
                 if event is not None and event.umo == target
                 else None
             )

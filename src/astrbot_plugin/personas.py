@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from .errors import NotFound
 from .events import UMO
@@ -47,7 +47,7 @@ class Personality(TypedDict):
 class PersonaService:
     """Read stored personas and resolve the effective session persona."""
 
-    def __init__(self, ctx: PluginContext) -> None:
+    def __init__(self, ctx: PluginContext[Any]) -> None:
         self._ctx = ctx
 
     async def get_persona(self, persona_id: str) -> Persona:
@@ -89,8 +89,8 @@ class PersonaService:
         """
         event = self._ctx._ambient_event()
         payload = {"umo": umo, "platform_name": platform_name}
-        if event and event._source_token and str(umo) == str(event.umo):
-            payload["source_token"] = event._source_token
+        if event and event._state.source_token and str(umo) == str(event.umo):
+            payload["source_token"] = event._state.source_token
         persona_id, persona, webchat_default = await self._ctx._invoke_capability(
             _READ_CAPABILITY, "resolve_selected_persona", payload
         )

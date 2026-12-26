@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
+from importlib.resources import files
+from typing import get_type_hints
 
 import pytest
 
@@ -41,7 +43,18 @@ from astrbot_plugin.protocol import (
     encode_message_event,
     encode_result,
 )
+from astrbot_plugin.protocol_registry import _PROTOCOL_DATACLASSES
 from astrbot_plugin.results import MessageResult, Propagation
+
+
+def test_sdk_ships_inline_types() -> None:
+    assert files("astrbot_plugin").joinpath("py.typed").is_file()
+
+
+def test_protocol_field_types_resolve_at_runtime() -> None:
+    # The codec evaluates annotations even for fields not present on the wire.
+    for cls in _PROTOCOL_DATACLASSES.values():
+        get_type_hints(cls)
 
 
 def make_event() -> MessageEvent:

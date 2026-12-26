@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Final
 
 from .registration import HandlerKind, _lifecycle
 
@@ -17,9 +18,9 @@ class ShutdownEvent:
     deadline: datetime | None = None
 
 
-startup = _lifecycle(HandlerKind.LIFECYCLE_STARTUP)
-config_changed = _lifecycle(HandlerKind.LIFECYCLE_CONFIG_CHANGED)
-shutdown = _lifecycle(HandlerKind.LIFECYCLE_SHUTDOWN)
+startup: Final = _lifecycle(HandlerKind.LIFECYCLE_STARTUP)
+config_changed: Final = _lifecycle(HandlerKind.LIFECYCLE_CONFIG_CHANGED)
+shutdown: Final = _lifecycle(HandlerKind.LIFECYCLE_SHUTDOWN)
 
 __all__ = [
     "ConfigChangedEvent",

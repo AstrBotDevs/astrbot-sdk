@@ -39,7 +39,15 @@ async def test_request_is_read_only_and_checks_edits_before_recording() -> None:
     assert isinstance(request, LLMRequest)
     with pytest.raises(AttributeError):
         request.input.content = "bad"
-    for field in ("prompt", "system_prompt", "model", "provider_id", "contexts"):
+    for field in (
+        "input",
+        "model",
+        "provider_id",
+        "context_count",
+        "prompt",
+        "system_prompt",
+        "contexts",
+    ):
         with pytest.raises(AttributeError):
             setattr(request, field, "bad")
     with pytest.raises(CapabilityDenied):
@@ -66,6 +74,41 @@ async def test_request_is_read_only_and_checks_edits_before_recording() -> None:
         with pytest.raises(InvalidRequest):
             request.append_context(message)
     assert request._write_ops() == []
+
+
+async def test_request_properties_and_history_reflect_edits_during_the_hook() -> None:
+    request = LLMRequest(
+        context=SimpleNamespace(
+            capabilities=CapabilitySet.from_ids("llm.observe", "llm.modify")
+        ),
+        payload={
+            "request_id": "active",
+            "input": Message("user", "hi"),
+            "has_prompt": True,
+            "input_extra_count": 0,
+            "context_count": 0,
+        },
+    )
+    assert not hasattr(request, "_ctx")
+    assert not hasattr(request, "_streams")
+    request.set_provider("new", model="chat")
+    assert request.provider_id == "new" and request.model == "chat"
+    request.set_model(None)
+    assert request.model is None
+    request.set_prompt("updated")
+    assert request.input == Message("user", "updated")
+
+    first, second = Message("user", "hello"), Message("assistant", "welcome")
+    request.append_context(first)
+    request.append_context(second)
+    assert request.context_count == 2
+    assert await request.get_contexts(limit=1, offset=1) == (first,)
+    assert [msg async for msg in request.iter_contexts()] == [first, second]
+
+    await request._close()
+    with pytest.raises(InvalidRequest, match="hook has ended"):
+        request.set_prompt("too late")
+    assert request._write_ops()[-1] == {"op": "append_context", "value": second}
 
 
 async def test_system_sections_read_pending_edits_with_one_lazy_lookup() -> None:
@@ -190,6 +233,22 @@ def test_other_dtos_still_record_assignments() -> None:
     assert response._write_ops() == [{"field": "content", "op": "set", "value": "new"}]
     with pytest.raises(HookWriteError):
         response.temperature = 0.5
+
+
+def test_tool_result_metadata_is_read_only_and_content_is_tracked() -> None:
+    result = build_stage_dto(
+        "tool_result",
+        {"name": "search", "description": "Find", "args": {"q": "x"}, "content": "a"},
+    )
+    assert (result.name, result.description, result.args) == (
+        "search",
+        "Find",
+        {"q": "x"},
+    )
+    with pytest.raises(HookWriteError):
+        result.name = "other"
+    result.content = "b"
+    assert result._write_ops() == [{"field": "content", "op": "set", "value": "b"}]
 
 
 def test_observe_only_stages_have_no_dto() -> None:

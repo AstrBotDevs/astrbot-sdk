@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
+from .assets import AssetRef
 from .protocol_registry import JSONValue, register_protocol_dataclass
 
 if TYPE_CHECKING:
@@ -19,7 +20,7 @@ class TextPart:
     """Plain text content of a message."""
 
     text: str
-    type: ClassVar[str] = "text"
+    type: ClassVar[Literal["text"]] = "text"
 
 
 @register_protocol_dataclass
@@ -27,8 +28,8 @@ class TextPart:
 class ImagePart:
     """Image content as an asset reference or public URL."""
 
-    source: Any
-    type: ClassVar[str] = "image_url"
+    source: AssetRef | str
+    type: ClassVar[Literal["image_url"]] = "image_url"
 
 
 @register_protocol_dataclass
@@ -36,8 +37,8 @@ class ImagePart:
 class AudioPart:
     """Audio content as an asset reference or public URL."""
 
-    source: Any
-    type: ClassVar[str] = "audio_url"
+    source: AssetRef | str
+    type: ClassVar[Literal["audio_url"]] = "audio_url"
 
 
 ContentPart = TextPart | ImagePart | AudioPart
@@ -97,7 +98,7 @@ class Conversation:
 class ConversationService:
     """Read and manage conversations through AstrBot's plugin API."""
 
-    def __init__(self, ctx: PluginContext) -> None:
+    def __init__(self, ctx: PluginContext[Any]) -> None:
         self._ctx = ctx
 
     async def get_curr_conversation_id(self, unified_msg_origin: str) -> str | None:
@@ -148,7 +149,7 @@ class ConversationService:
         self,
         unified_msg_origin: str,
         platform_id: str | None = None,
-        content: list[dict] | None = None,
+        content: list[dict[str, Any]] | None = None,
         title: str | None = None,
         persona_id: str | None = None,
     ) -> str:
@@ -182,7 +183,7 @@ class ConversationService:
         self,
         unified_msg_origin: str,
         conversation_id: str | None = None,
-        history: list[dict] | None = None,
+        history: list[dict[str, Any]] | None = None,
         title: str | None = None,
         persona_id: str | None = None,
         token_usage: int | None = None,
@@ -205,7 +206,10 @@ class ConversationService:
         )
 
     async def add_message_pair(
-        self, cid: str, user_message: dict, assistant_message: dict
+        self,
+        cid: str,
+        user_message: dict[str, Any],
+        assistant_message: dict[str, Any],
     ) -> None:
         """Append a user message and its assistant reply together."""
         await self._ctx._invoke_capability(
@@ -221,7 +225,7 @@ class ConversationService:
 
     async def append_message(
         self,
-        content: str | list[dict],
+        content: str | list[dict[str, Any]],
         *,
         cid: str,
         message_id: str | None = None,

@@ -59,7 +59,7 @@ class StdioPluginClient(PluginClient):
             start_timeout=start_timeout,
             on_protocol_error=self.kill_process,
         )
-        self.python_executable = str(python_executable or sys.executable)
+        self.python_executable: str = str(python_executable or sys.executable)
         self._extra_env = dict(env or {})
         self._worker: StdioRunner | None = None
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from . import contracts
 from .assets import AssetService, prepare_outbound_chain
 from .messages import MessageService, SendReceipt
 from .sessions import (
@@ -21,5 +22,6 @@ __all__ = [
     "SessionFilter",
     "SessionService",
     "SessionWait",
+    "contracts",
     "prepare_outbound_chain",
 ]

@@ -67,10 +67,11 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | 接口 | 语义 |
 | --- | --- |
 | `ctx.plugin` | 当前插件的 ID、名称、版本和运行模式 |
+| `ctx.astrbot_version` | Host 报告的 AstrBot 版本，未提供时为 `None` |
 | `ctx.config` | 当前插件自己的类型化配置 |
 | `ctx.logger` | 带插件身份的日志 |
 | `ctx.capabilities` | 当前插件最近一次同步的 capability 授权 |
-| `ctx.get_locale(umo=None)` | 查询会话的回复语言，后台省略 UMO 时使用默认配置 |
+| `await ctx.get_locale(umo=None)` | 查询会话的回复语言，后台省略 UMO 时使用默认配置 |
 | `ctx.data_dir`、`ctx.storage.data_dir` | 同一个 `Path`。本地插件由 Core 按安装目录分配，外部 Runner 自行管理 |
 | `ctx.storage.get/set/delete/has/clear` | 读写、检查和清空当前插件的 KV 数据 |
 | `ctx.storage.keys/iter_items/count` | 列出当前插件的键名、按键名升序遍历键值对和查询条目数量 |
@@ -144,15 +145,12 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | --- | --- |
 | `render.image` | 使用 Host 的 HTML 或文本转图片服务 |
 | `web.route` | 在当前插件的路由命名空间下注册 HTTP handler |
-| `scheduler.manage` | 创建和管理属于当前插件的持久化任务 |
 | `plugin.inspect` | 读取已安装插件的公开元数据 |
 | `plugin.reload` | 仅重载 Host 明确授权的目标插件，默认拒绝 |
 | `service.provide` | 启动期间发布本插件的异步服务 |
 | `service.call` | 查询、获取、订阅并调用已发布服务 |
 
 `web.route` 只能注册到 Host 分配的插件前缀，不能覆盖 AstrBot 或其他插件的路由。
-
-`scheduler.manage` 只能访问当前插件创建的任务。持久化任务引用 handler ID，不能持久化 Python callable。
 
 `plugin.inspect` 只返回 `PluginInfo`，不返回插件实例、模块、配置或运行时对象。
 
@@ -175,161 +173,121 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 
 ## PluginContext
 
-第一阶段的 `ctx` 由服务对象组成：
+Runner 为每个插件创建 [`PluginContext`](../src/astrbot_plugin/context.py) 并注入服务。在 `Star[ConfigT]` 子类中，`self.context` 的类型是 `PluginContext[ConfigT]`。`self.config` 和 `self.logger` 分别指向 `self.context.config` 和 `self.context.logger`。下文的 `ctx` 指 `self.context`。
+
+这些服务的公开接口是 Python 的 `Protocol`。在编辑器里可以从 `ctx.llm.generate` 等方法跳转到[服务协议定义](../src/astrbot_plugin/services/contracts.py)，查看参数、返回类型和重载。需要给辅助函数标注类型时，从 `astrbot_plugin.services.contracts` 导入对应的协议。
+
+| 属性 | 服务协议 | 常用操作 |
+| --- | --- | --- |
+| `ctx.storage` | `PluginStorage` | 读写插件 KV，按键遍历数据 |
+| `ctx.assets` | `AssetService` | 上传、下载、临时使用和释放附件 |
+| `ctx.messages` | `MessageService` | 向指定会话发送消息 |
+| `ctx.sessions` | `SessionService` | 等待同一会话的后续消息 |
+| `ctx.llm` | `LLMService` | 查询模型、生成回复、流式输出和语音处理 |
+| `ctx.tools` | `ToolService` | 动态注册和注销工具 |
+| `ctx.agent` | `AgentService` | 向会话 Agent 提交一轮输入 |
+| `ctx.decision` | `DecisionService` | 提交选择、判断和评分问题 |
+| `ctx.conversations` | `ConversationService` | 读取和管理对话与历史 |
+| `ctx.personas` | `PersonaService` | 读取人格和查询会话当前使用的人格 |
+| `ctx.t2i` | `RenderService` | 把 HTML 或文本渲染为图片 |
+| `ctx.web` | `WebService` | 注册 HTTP 路由 |
+| `ctx.plugins` | `PluginRegistryService` | 查询插件信息，重载获授权的插件 |
+| `ctx.service` | `PluginServiceRegistry` | 发布和调用插件之间的异步服务 |
+
+这些属性始终存在。对于可选权限，可以先用 `ctx.capabilities.has("llm.generate")` 判断是否提供相应功能。`ctx.capabilities.get("llm.generate")` 返回含 `id` 和 `scope` 的授权记录，缺少授权时默认返回 `None`。授权变更后，Host 会更新只读快照。Host 在注册和调用时检查权限，未授权的服务调用会抛出 `CapabilityDenied`。
+
+### 在本地测试服务调用
+
+如果函数只负责发送消息，就把 `ctx.messages` 传给它。测试时可以传入实现了相同接口的对象，无需继承 SDK 的类，也无需启动 Host。类型检查器会核对方法名、参数和返回类型。
 
 ```python
-class PluginContext(Generic[ConfigT]):
-    plugin: PluginInfo
-    config: ConfigT
-    logger: PluginLogger
-    capabilities: CapabilitySet
+from astrbot_plugin import UMO
+from astrbot_plugin.messages import MessageLike
+from astrbot_plugin.services import SendReceipt
+from astrbot_plugin.services.contracts import MessageService
 
-    storage: PluginStorage
-    assets: AssetService
-    messages: MessageService
-    llm: LLMService
-    conversations: ConversationService
-    personas: PersonaService
-    t2i: RenderService
-    scheduler: SchedulerService
-    web: WebService
-    tools: ToolService
-    plugins: PluginRegistryService
+
+async def notify(messages: MessageService, target: UMO) -> str:
+    receipt = await messages.send(target, "处理完成")
+    return receipt.message_id
+
+
+class FakeMessages:
+    def __init__(self) -> None:
+        self.sent: list[tuple[UMO, MessageLike]] = []
+
+    async def send(self, umo: UMO, content: MessageLike) -> SendReceipt:
+        self.sent.append((umo, content))
+        return SendReceipt(message_id="local-1")
 ```
 
-SDK 返回的对象必须是不可变 DTO、值对象或带 ID 的 Ref。`ctx` 不返回 Host 中的 Manager、Provider、Platform、数据库模型或插件实例。
-
-`Star.config` 和 `Star.logger` 分别是 `ctx.config`、`ctx.logger` 的只读快捷入口。Host 服务不在 `Star` 上重复代理。
-
-`ctx.capabilities` 是 Host 最近一次同步的只读授权快照：
+在插件里调用 `await notify(ctx.messages, event.umo)`。在异步测试中使用同一个函数。
 
 ```python
-class CapabilitySet:
-    def has(self, capability_id: str) -> bool: ...
-    def get(self, capability_id: str) -> CapabilityGrant | None: ...
+from astrbot_plugin.events import MessageType
 
 
-class CapabilityGrant:
-    id: str
-    scope: Mapping[str, JSONValue]
+async def test_notify() -> None:
+    target = UMO("demo", MessageType.PRIVATE, "42")
+    messages = FakeMessages()
+    assert await notify(messages, target) == "local-1"
+    assert messages.sent == [(target, "处理完成")]
 ```
-
-授权变化由 Host 原子替换整个快照。该接口用于 optional capability 的功能降级，不能代替 Host 在注册和 RPC 调用时的鉴权。
 
 ### Storage 与资产
 
+`ctx.storage` 的 `get`、`set`、`delete`、`has`、`clear`、`keys` 和 `count` 都需要 `await`。`iter_items()` 返回异步迭代器，按键名升序分批读取。只处理部分数据时可以提前结束循环。
+
 ```python
-class PluginStorage:
-    data_dir: Path
-
-    async def get(self, key: str, default: Any = None) -> Any: ...
-    async def set(self, key: str, value: JSONValue) -> None: ...
-    async def delete(self, key: str) -> None: ...
-    async def has(self, key: str) -> bool: ...
-    async def clear(self) -> None: ...
-    async def keys(self) -> list[str]: ...
-    async def items(self) -> list[tuple[str, JSONValue]]: ...
-    async def count(self) -> int: ...
+from astrbot_plugin.services.contracts import PluginStorage
 
 
-class AssetService:
-    async def upload(
-        self,
-        source: Path | bytes,
-        *,
-        filename: str | None = None,
-        media_type: str | None = None,
-        lifetime: Literal["persistent", "event", "temporary"] | timedelta = "persistent",
-    ) -> AssetRef: ...
-
-    async def download(self, asset: AssetRef) -> Path: ...
-    async def release(self, asset: AssetRef) -> None: ...
-
-    def temporary(
-        self,
-        source: Path | bytes,
-        *,
-        filename: str | None = None,
-        media_type: str | None = None,
-    ) -> AsyncContextManager[AssetRef]: ...
+async def first_key(storage: PluginStorage) -> str | None:
+    async for key, _ in storage.iter_items():
+        return key
+    return None
 ```
+
+`await ctx.assets.upload(source)` 接受本地 `Path` 或 `bytes`，返回 `AssetRef`。`await ctx.assets.download(ref)` 返回 Runner 上的文件路径，使用完毕后由调用方删除本地副本。
 
 `AssetRef` 可以通过 stdio 或 WebSocket 传输。SDK 在序列化 Result 或主动消息时自动上传本地文件和 bytes，协议中只传 `AssetRef`，不传 Runner 本地路径。
 
-`upload()` 默认持久保存，需提前释放时调用 `await ctx.assets.release(ref)`。指定 `lifetime="event"` 仅用于当前事件，`"temporary"` 保存一小时，正值 `datetime.timedelta` 可指定其他时长。`async with ctx.assets.temporary(...)` 使用一小时的有效期，并在退出时主动释放。详见[资产使用示例](plugin-api-v1.md#资产生命周期)。
+`upload()` 默认持久保存，需提前释放时调用 `await ctx.assets.release(ref)`。指定 `lifetime="event"` 仅用于当前事件，`"temporary"` 保存一小时，正值 `datetime.timedelta` 可指定其他时长。
+
+只在发送时使用的附件可以用 `async with assets.temporary(...)` 管理。示例在作用域内等待发送完成，退出时 SDK 会主动释放引用。异常退出时，临时引用最多保留一小时。详见[资产生命周期](./plugin-api-v1.md#资产生命周期)。
+
+```python
+from astrbot_plugin import UMO
+from astrbot_plugin.message_components import File
+from astrbot_plugin.services.contracts import AssetService, MessageService
+
+
+async def send_report(
+    assets: AssetService, messages: MessageService, target: UMO, report: bytes
+) -> None:
+    async with assets.temporary(report, filename="report.txt") as asset:
+        await messages.send(target, File(asset, filename="report.txt"))
+```
 
 ### 消息
 
-```python
-@dataclass(frozen=True, slots=True)
-class UMO:
-    platform_id: str
-    message_type: MessageType
-    session_id: str
+`receipt = await ctx.messages.send(umo, content)` 向指定会话主动发送消息，返回的 `SendReceipt` 包含 `message_id`。目标 [`UMO`](./plugin-api-v1.md#umo) 包含平台实例 ID、消息类型和会话 ID。Host 会校验目标、`message.send` 权限和授权范围。
 
+回复[当前消息事件](./plugin-api-v1.md#回复消息)时，可以用 `return event.plain_result("收到")` 将结果交给流水线。需要立即发送时使用 `await event.reply("收到")`，这要求有 `message.send` 权限和有效的当前事件引用。只有提交给流水线的结果可以用 `Propagation.STOP` 停止传播。
 
-class MessageService:
-    async def send(
-        self,
-        umo: UMO,
-        content: MessageLike,
-    ) -> SendReceipt: ...
-```
+`event.platform.id` 标识平台适配器实例，`event.platform.type` 表示适配器类型。平台客户端和原生操作留在 Host 端。注册 `on.message` 时请使用[可序列化的消息过滤条件](./plugin-api-v1.md#message-handler)，Host 无法执行插件进程中的 Python 过滤函数。
 
-UMO 是结构化、可持久化的消息会话值对象，不是需要解析的拼接字符串。插件可以构造 UMO；Host 在调用时校验目标、capability 和 scope。
-
-`MessageService` 只负责脱离当前事件的主动操作。当前事件上的回复属于 `MessageEvent`：
+多轮问答使用 `ctx.sessions.wait()`，需要 `message.wait` 权限。下面的 `ask()` 会先主动发送问题，再等待回答，因此还需要 `message.send` 权限。若只需等待下一条消息，可用 `await session.next()`。
 
 ```python
-class MessageEvent:
-    umo: UMO
-    message: IncomingMessage
-    platform: PlatformInfo
-    command: CommandInvocation | None = None
-    is_wake: bool = False
+from astrbot_plugin import MessageEvent, SenderSessionFilter
+from astrbot_plugin.services.contracts import SessionService
 
-    def plain_result(
-        self, text: str, *, quote: bool = False,
-        propagation: Propagation = Propagation.CONTINUE,
-    ) -> MessageResult: ...
-    def image_result(
-        self, url_or_path: MediaSource, *, quote: bool = False,
-        propagation: Propagation = Propagation.CONTINUE,
-    ) -> MessageResult: ...
-    def chain_result(
-        self, content: MessageLike, *, quote: bool = False,
-        propagation: Propagation = Propagation.CONTINUE,
-    ) -> MessageResult: ...
-    async def reply(self, content: MessageLike, *, quote: bool = False) -> None: ...
-```
 
-`await event.reply(...)` 要求 `message.send` 授权和有效的当前事件引用。Host 调用原平台事件发送，不允许通过此接口指定其他会话。只有提交给流水线的结果可以用 `Propagation.STOP` 停止传播。
-
-`event.platform.id` 标识平台适配器实例，`event.platform.type` 表示适配器类型。二者都不提供 platform client、adapter 或原生 action 调用。
-
-`on.message` 产生的 filter spec 必须可序列化。任意 Python predicate 不能传给 Host。
-
-消息 handler 收到的 `MessageEvent`、回复 Result 和消息组件不放在 `ctx` 中。它们属于事件与结果类型。
-
-多轮问答通过 `message.wait` 能力的线性会话等待完成：
-
-```python
-class SessionService:
-    def wait(
-        self,
-        event: MessageEvent | None = None,
-        *,
-        filter: SessionFilter | None = None,
-        timeout: float = 60.0,
-    ) -> SessionWait: ...
-
-class SessionWait:
-    async def next(self, timeout: float | None = None) -> MessageEvent: ...
-    async def ask(
-        self,
-        content: MessageLike,
-        timeout: float | None = None,
-    ) -> MessageEvent: ...
+async def ask_name(sessions: SessionService, event: MessageEvent) -> str:
+    async with sessions.wait(event, filter=SenderSessionFilter()) as session:
+        reply = await session.ask("怎么称呼你？", timeout=30)
+        return reply.get_message_str()
 ```
 
 Host 可以直接匹配两种内置过滤器。`DefaultSessionFilter` 按 UMO 匹配，`SenderSessionFilter` 还要求发送者与发起等待时相同。自定义 `SessionFilter` 和内置过滤器的子类仍由 Runner 计算会话键。
@@ -338,59 +296,38 @@ Host 向等待方成功投递消息后才停止传播。若等待已结束，迟
 
 ### LLM
 
+`ctx.llm.generate()` 和 `ctx.llm.stream()` 的 `input` 都接受字符串、单个 `Message`，或混合这两类值的元组。前者需要 `await`，后者直接返回异步生成器。提前结束流式读取时，用 `aclosing` 及时关闭生成器。
+
 ```python
-class LLMService:
-    async def current_provider(
-        self,
-        kind: ProviderKind,
-        *,
-        umo: UMO | None = None,
-    ) -> ProviderInfo | None: ...
+from contextlib import aclosing
 
-    async def list_providers(
-        self,
-        kind: ProviderKind,
-    ) -> list[ProviderInfo]: ...
+from astrbot_plugin.services.contracts import LLMService
 
-    async def generate(
-        self,
-        input: str | Message | tuple[Message, ...],
-        *,
-        messages: tuple[Message, ...] = (),
-        umo: UMO | None = None,
-        chat_provider_id: str | None = None,
-        system_prompt: str | None = None,
-        tools: tuple[str, ...] | None = None,
-    ) -> ChatResponse: ...
 
-    def stream(
-        self,
-        input: str | Message | tuple[Message, ...],
-        *,
-        messages: tuple[Message, ...] = (),
-        umo: UMO | None = None,
-        provider_id: str | None = None,
-        system_prompt: str | None = None,
-        batching: Batching = "moderate",
-    ) -> AsyncIterator[ChatChunk]: ...
+async def answer(llm: LLMService, question: str) -> str:
+    response = await llm.generate(question)
+    return response.content
 
-    async def run_agent(self, request: AgentRequest) -> AgentResponse: ...
-    async def embed(self, request: EmbeddingRequest) -> EmbeddingResponse: ...
-    async def transcribe(self, request: TranscriptionRequest) -> Transcript: ...
-    async def synthesize(self, request: SpeechRequest) -> AssetRef: ...
+
+async def first_text(llm: LLMService, question: str) -> str:
+    async with aclosing(llm.stream(question, batching="light")) as stream:
+        async for chunk in stream:
+            if chunk.delta:
+                return chunk.delta
+    return ""
 ```
 
 `messages` 是本次调用的历史上下文，使用 `astrbot_plugin.conversations.Message` 元组。
 SDK 将 `input` 追加在历史之后。非空字符串输入会转换成一条用户消息。
 `generate()` 使用 `chat_provider_id` 指定 Provider，`stream()` 使用 `provider_id`。
 省略 Provider ID 时，Host 根据可选的 `umo` 选择当前聊天 Provider。
-`generate(tools=("get_weather",))` 将本插件已注册且启用的工具提供给模型。
+`await ctx.llm.generate("今天的天气如何？", tools=("get_weather",))` 将本插件已注册且启用的工具提供给模型。
 `ChatResponse.tool_calls` 中每项含调用 ID、工具名、参数及可选的 Provider 附加数据。
 插件可以自行执行工具，再通过后续请求的 `messages` 传入助手的工具调用和对应结果。
 
 `ctx.llm.stream()` 按顺序返回 `ChatChunk`。Host 立即转发首段，后续按 [`batching` 档位](./plugin-api-v1.md#观察模型流式输出)合并相邻的正文或推理增量。例如，`ctx.llm.stream("你好", batching="heavy")` 可减少传输次数。请分别累加 `delta` 和 `reasoning_delta`，不要依赖分片边界。
 
-`current_provider` 和 `list_providers` 使用 `llm.generate` 权限，返回只读的 `ProviderInfo`。
+`await ctx.llm.current_provider(ProviderKind.CHAT)` 返回当前聊天模型的 `ProviderInfo`，未选中实例时返回 `None`。`await ctx.llm.list_providers(ProviderKind.CHAT)` 返回 `list[ProviderInfo]`。两项操作都需要 `llm.generate` 权限，`ProviderKind` 从 `astrbot_plugin.llm` 导入。
 Host 从本地配置、模型元数据缓存和 Embedding Provider 的 `get_dim()` 读取以下信息。
 查询不会调用模型，也不会传递密钥、请求头或完整配置。
 
@@ -410,10 +347,43 @@ Host 从本地配置、模型元数据缓存和 Embedding Provider 的 `get_dim(
 
 不提供 `get_using_provider()` 或 `get_provider_by_id()` 形式的 Provider 代理。SDK 接口直接表达操作。
 
+#### 其他模型调用
+
+| 调用示例 | 返回值 | 所需权限 |
+| --- | --- | --- |
+| `await ctx.llm.embed(("春天", "夏天"))` | `EmbeddingResponse`，按输入顺序返回向量 | `llm.embed` |
+| `await ctx.llm.rerank("天气", ["晴天", "新闻"], top_n=1)` | `list[RerankResult]`，含原文档索引和相关度 | `llm.rerank` |
+| `await ctx.llm.transcribe(audio)` | `Transcript`，输入为 `AssetRef` 或公网 URL | `speech.transcribe` |
+| `await ctx.llm.synthesize("你好")` | 音频的 `AssetRef` | `speech.synthesize` |
+| `await ctx.llm.run_agent(AgentRequest(input="你好"))` | `AgentResponse`，可读取 `text` | `llm.agent` 与 `llm.generate` |
+
+`AgentRequest` 和模型调用的结果类型见 [`astrbot_plugin.llm`](../src/astrbot_plugin/llm.py)。
+
+### 会话 Agent 与判断模型
+
+`ctx.agent.run_turn()` 使用当前会话配置的 Agent，需要 `agent.run`。方法返回 `AgentRun` 句柄，可以异步迭代 `run.events()`、等待 `run.result()` 或调用 `await run.cancel()`。默认由 Core 投递回复。插件需要自行处理输出时可关闭自动投递。
+
+```python
+from astrbot_plugin import MessageEvent
+from astrbot_plugin.agents import PlainInput, TurnResult
+from astrbot_plugin.services.contracts import AgentService
+
+
+async def summarize(agent: AgentService, event: MessageEvent) -> TurnResult:
+    run = await agent.run_turn(
+        input_message=[PlainInput("请概括这段对话")],
+        source_event=event,
+        send_to_user=False,
+    )
+    return await run.result()
+```
+
+`ctx.decision` 需要 `decision.ask`。单个判断题可用 `await ctx.decision.yes_no("用户是否在提问？", state=text)` 获取布尔值。选择题用 `choose()`，批量问题用 `ask()`。详见[判断模型、会话 Agent 与交互](./plugin-api-v1.md#判断模型会话-agent-与交互)。
+
 ### Conversation
 
 `ctx.conversations` 沿用 AstrBot Core 的插件接口。消息处理器可用
-`str(event.umo)` 取得 Core 格式的字符串 UMO。
+`str(event.umo)` 取得 Core 格式的字符串 UMO。下表中的方法均需 `await`。
 
 | 方法 | 返回值 |
 |---|---|
@@ -440,16 +410,18 @@ SDK 的 `get_conversations()` 在消息处理器里默认查询当前会话。�
 
 ### Persona
 
-`ctx.personas` 需要声明 `persona.read`。它允许读取所有人格的系统提示词。
-方法与 Core 的 `context.persona_manager` 对应。
+`ctx.personas` 需要 `persona.read` 权限。用 `await ctx.personas.get_all_personas()` 列出已保存的人格，或用 `await ctx.personas.get_persona(persona_id)` 按 ID 查询。要获取当前会话生效的人格，请传入消息事件的会话地址和平台类型。
 
 ```python
-class PersonaService:
-    async def get_persona(self, persona_id: str) -> Persona: ...
-    async def get_all_personas(self) -> list[Persona]: ...
-    async def resolve_selected_persona(
-        self, *, umo: UMO | str, platform_name: str
-    ) -> tuple[str | None, Personality | None, bool]: ...
+from astrbot_plugin import MessageEvent
+from astrbot_plugin.services.contracts import PersonaService
+
+
+async def persona_name(personas: PersonaService, event: MessageEvent) -> str | None:
+    _, selected, _ = await personas.resolve_selected_persona(
+        umo=event.umo, platform_name=event.platform.type
+    )
+    return selected["name"] if selected is not None else None
 ```
 
 `Persona` 和 `Personality` 位于 `astrbot_plugin.personas`。前两个方法返回已保存的
@@ -466,79 +438,51 @@ WebChat 专用默认提示词。字典只包含公开字段，可能为 `None`�
 `await ctx.t2i.text(text)` 渲染文本。两者都返回 `AssetRef`，所需 capability 为
 `render.image`。
 
-```python
-class RenderService:
-    async def html(
-        self,
-        template: str,
-        data: Mapping[str, JSONValue],
-        *,
-        options: RenderOptions | None = None,
-    ) -> AssetRef: ...
-
-    async def text(
-        self,
-        text: str,
-        *,
-        options: TextRenderOptions | None = None,
-    ) -> AssetRef: ...
-```
-
-### 定时任务
-
-```python
-class SchedulerService:
-    async def upsert(
-        self,
-        job_id: str,
-        schedule: Schedule,
-        *,
-        handler_id: str,
-        payload: JSONValue = None,
-        enabled: bool = True,
-    ) -> ScheduledJob: ...
-
-    async def get(self, job_id: str) -> ScheduledJob | None: ...
-    async def list(self) -> list[ScheduledJob]: ...
-    async def delete(self, job_id: str) -> None: ...
-    async def run(self, job_id: str) -> None: ...
-```
-
-`Schedule` 第一阶段支持 `At`、`Interval` 和 `Cron`。Host 触发任务时，通过 RPC 调用 Runner 中已注册的 `handler_id`。
+用 `options=` 传入 [`RenderOptions` 或 `TextRenderOptions`](../src/astrbot_plugin/render.py) 自定义渲染参数。
 
 ### Web 路由
 
-```python
-class WebService:
-    def register(
-        self,
-        route: RouteSpec,
-        handler: WebHandler,
-    ) -> RouteRef: ...
+使用 `ctx.web.route(path, methods=("GET",), description="")` 装饰处理函数，需要 `web.route` 权限。Runner 会在握手时上报已注册的路由。处理函数接收 SDK 的 `WebRequest`，路径中的 `<name>` 会作为同名关键字参数传入。
 
-    def unregister(self, route: RouteRef) -> None: ...
-    def url_for(self, route: RouteRef) -> str: ...
+```python
+from astrbot_plugin.services.contracts import WebService
+from astrbot_plugin.web import WebRequest, WebResponse
+
+
+def register_routes(web: WebService) -> None:
+    @web.route("/items/<item_id>")
+    async def get_item(request: WebRequest, item_id: str) -> WebResponse:
+        page = request.query.get("page", 1, type=int)
+        return WebResponse.json({"id": item_id, "page": page})
 ```
 
-Web request、upload 和 response 使用 SDK 类型。Host HTTP 对象不能传入 Runner。
+在插件初始化时调用 `register_routes(ctx.web)`。完整的路由注册、请求体和流式响应示例见 [Web 路由测试](../tests/test_web.py)。
 
 ### Tool
 
-```python
-class ToolService:
-    def register(self, tool: ToolDefinition, handler: ToolHandler) -> ToolRef: ...
-    def unregister(self, tool: ToolRef) -> None: ...
-```
-
-插件只能管理自己注册的 Tool。第一阶段不提供全局 Tool 的启用、停用和删除。
-
-### 插件元数据
+动态注册工具需要 `llm.tool.register` 权限。传入带类型标注的异步处理函数，SDK 会提取工具名、描述和参数定义。也可以传入 `Tool` 实例，或同时提供 `ToolDefinition` 和异步处理函数。
 
 ```python
-class PluginRegistryService:
-    async def get(self, plugin_id: str) -> PluginInfo | None: ...
-    async def list(self) -> list[PluginInfo]: ...
+from astrbot_plugin.services.contracts import ToolService
+from astrbot_plugin.tools import ToolRef
+
+
+async def greet(name: str) -> str:
+    """向指定用户问好。"""
+    return f"你好，{name}！"
+
+
+async def register_greeting(tools: ToolService) -> ToolRef:
+    return await tools.register(greet)
 ```
+
+用 `ref = await register_greeting(ctx.tools)` 保存工具引用。不再需要该工具时，用 `await ctx.tools.unregister(ref)` 注销。插件只能管理自己注册的工具。
+
+### 插件元数据和跨插件服务
+
+使用 `plugin.inspect` 权限可以通过 `await ctx.plugins.list()` 列出插件，或通过 `await ctx.plugins.get(plugin_id)` 查询单个插件。后者返回 `PluginInfo` 或 `None`。重载需要单独的 [`plugin.reload` 授权](#host-扩展)。
+
+`ctx.service` 用于[跨插件服务](./plugin-api-v1.md#插件服务)。启动期间调用 `ctx.service.provide((Contract, implementation))` 发布服务，或调用 `ctx.service.attach(component)` 订阅服务变化。使用方可通过 `await ctx.service.probe(plugin_id, service_id)` 查询可用性，再用 `await ctx.service.require(plugin_id, service_id)` 获取服务句柄。
 
 ## Handler Namespace
 
@@ -575,7 +519,6 @@ class PluginRegistryService:
 | `hooks.after_message_send` | `message.observe` |
 | `hooks.plugin_loaded/plugin_unloaded` | `plugin.inspect` |
 | Web route | `web.route` |
-| scheduled job | `scheduler.manage` |
 | `lifecycle.startup/config_changed/shutdown` | 默认可用 |
 
 `permission_type`、平台类型和消息类型等声明是 handler filter，用于继续收窄触发范围，不是独立 capability。
@@ -599,8 +542,8 @@ class PluginRegistryService:
 | `html_render`、`text_to_image` | `ctx.t2i.html`、`ctx.t2i.text` |
 | `put_kv_data`、`get_kv_data`、`delete_kv_data` | `ctx.storage.set/get/delete` |
 | `StarTools.get_data_dir` | `ctx.storage.data_dir` |
-| `register_web_api` | `ctx.web.register` 或 Web route decorator |
-| `cron_manager` | `ctx.scheduler` |
+| `register_web_api` | `@ctx.web.route(...)` |
+| `cron_manager` | 无对应 SDK 接口 |
 | `get_all_stars`、`get_registered_star` | `ctx.plugins.list/get` |
 | `context.get_config()` | 不提供原始映射；改用对应的类型化服务 |
 
@@ -619,7 +562,7 @@ class PluginRegistryService:
 - 平台消息历史库的直接读写；
 - Knowledge Base 管理；
 - Provider 和 Platform Adapter 注册；
-- 其他插件的启用、停用、重载和卸载。
+- 其他插件的启用、停用和卸载。
 
 后续阶段应根据明确用例增加类型化服务，不恢复 Manager 透传。
 

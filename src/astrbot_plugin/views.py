@@ -235,13 +235,14 @@ async def read_view_file(
 ) -> tuple[dict[str, Any], AsyncGenerator[bytes, None]]:
     """Read one view file as (info, chunk stream)."""
     target = await asyncio.to_thread(_resolve_view_file, plugin_root, page, path)
+    size = target.stat().st_size
+    if size > MAX_FILE_BYTES:
+        raise InvalidRequest("View file exceeds 32 MiB")
     info = {
         "content_type": mimetypes.guess_type(target.name)[0]
         or "application/octet-stream",
-        "size": target.stat().st_size,
+        "size": size,
     }
-    if info["size"] > MAX_FILE_BYTES:
-        raise InvalidRequest("View file exceeds 32 MiB")
     return info, resource_chunks(
-        plugin_root, target.relative_to(plugin_root).as_posix(), info["size"]
+        plugin_root, target.relative_to(plugin_root).as_posix(), size
     )
