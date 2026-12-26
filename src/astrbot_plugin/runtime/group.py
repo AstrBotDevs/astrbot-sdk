@@ -10,7 +10,7 @@ from pathlib import Path
 from ..protocol import MAX_FRAME_BYTES
 from .stdio_runner import _READY, _Channel, _route
 from .stdio_runner import StdioRunner as StdioRunnerGroup
-from .stdio_server import StdioPluginServer
+from .stdio_server import StdioPluginServer, _open_stdio_writer
 from .transport import StdioTransport
 
 __all__ = ["StdioRunnerGroup"]
@@ -26,9 +26,7 @@ async def _serve_member(root: Path, channel: _Channel) -> None:
 
 async def _serve(roots: list[Path]) -> None:
     """Keep the protocol descriptor private before loading any plugin code."""
-    with os.fdopen(os.dup(1), "wb") as writer:
-        os.dup2(2, 1)
-        sys.stdout = sys.stderr
+    with _open_stdio_writer() as writer:
         link = StdioTransport(sys.stdin.buffer, writer)
         channels = [_Channel(link, i) for i in range(len(roots))]
         # POSIX can batch reads without switching to a thread for each frame.

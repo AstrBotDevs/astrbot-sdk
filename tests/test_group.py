@@ -31,6 +31,58 @@ class TestPlugin(Star):
 """
 
 
+@pytest.mark.parametrize("size", [1, 2])
+async def test_stdio_plugin_logs_reach_host_with_source_and_level(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, size: int
+) -> None:
+    roots = [tmp_path / f"member{i}" for i in range(size)]
+    for root in roots:
+        write_plugin(
+            root,
+            """
+from astrbot_plugin import Star, on
+
+class TestPlugin(Star):
+    @on.command("log")
+    async def log(self):
+        self.logger.debug("filtered")
+        print("unrelated diagnostic", end="")
+        self.context.logger.info("你好 %s\\nsecond line", self.config)
+        self.logger.warning("warning")
+        return "ok"
+""",
+        )
+    logger = logging.Logger("host", logging.INFO)
+    logger.addHandler(caplog.handler)
+    worker = await StdioRunner.spawn(
+        roots, python_executable=sys.executable, env={}, logger=logger
+    )
+    try:
+        for root in roots:
+            client = worker.client(
+                root, capability_handler=None, logger=logger, start_timeout=10
+            )
+            try:
+                await client.start(config=root.name)
+                assert [r.message.text async for r in client.invoke("log")] == ["ok"]
+            finally:
+                await client.close()
+    finally:
+        await worker.close()
+
+    assert caplog.record_tuples == [
+        (f"astrbot.plugin.plugin_{root.name}", level, message)
+        for root in roots
+        for level, message in (
+            (logging.INFO, f"你好 {root.name}\nsecond line"),
+            (logging.WARNING, "warning"),
+        )
+    ]
+    assert [Path(record.pathname) for record in caplog.records] == [
+        root.resolve() / "main.py" for root in roots for _ in range(2)
+    ]
+
+
 @pytest.mark.parametrize("before_handshake", [False, True])
 async def test_single_runner_uses_the_same_channel_contract(
     tmp_path: Path, before_handshake: bool

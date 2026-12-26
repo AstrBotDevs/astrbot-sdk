@@ -74,6 +74,9 @@ class Star[ConfigT]:
 - Runner 使用 `PluginContext` 构造插件实例，子类不得要求其他构造参数。
 - 插件不覆盖 `__init__`。初始化和清理使用 `lifecycle.*`。
 - `self.config` 和 `self.logger` 是 `self.context.config`、`self.context.logger` 的高频快捷入口。
+- 本地 stdio Runner 会将 `self.logger` 的日志转发给 AstrBot，保留插件名、日志级别和源码位置。
+  例如，Host 日志级别为 `INFO` 时，`self.logger.info("插件已启动")` 会出现在终端和 WebUI 日志中。
+  普通 `print()` 输出按 `DEBUG` 处理。外部 WebSocket Runner 的日志由运行它的环境收集。
 - 一个 Runner 可以加载多个插件，但每个插件拥有独立实例、配置、存储和 capability。
 - handler 必须是插件实例的异步方法。
 

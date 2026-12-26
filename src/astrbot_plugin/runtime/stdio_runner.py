@@ -18,6 +18,7 @@ from ..errors import HostUnavailable, InvalidRequest
 from ..protocol import MAX_FRAME_BYTES
 from .client import HostCapabilityHandler, PluginClient
 from .env import runner_env
+from .stdio_logging import forward_stderr
 from .transport import FrameTransport, StreamTransport
 
 _READY = b"astrbot-stdio-group/1\n"
@@ -241,11 +242,17 @@ class StdioRunner:
         )
 
     async def _drain_stderr(self, stderr: asyncio.StreamReader) -> None:
-        # A plugin can write a diagnostic larger than the readline limit.
-        while data := await stderr.read(65536):
-            self._logger.debug(
-                "Plugin Runner stderr: %s", data.decode(errors="replace").rstrip()
-            )
+        while True:
+            try:
+                line = await stderr.readuntil()
+            except asyncio.LimitOverrunError as exc:
+                # Oversized diagnostics must not stop us draining the pipe.
+                line = await stderr.readexactly(exc.consumed)
+            except asyncio.IncompleteReadError as exc:
+                if exc.partial:
+                    forward_stderr(self._logger, exc.partial)
+                return
+            forward_stderr(self._logger, line)
 
     async def _watch(self) -> None:
         try:
