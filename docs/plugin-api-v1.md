@@ -946,10 +946,47 @@ Question / Answer 类型位于 `astrbot_plugin.decision`，支持 choice、boole
 单题可用 `choose()` 或 `yes_no()`。省略 Provider ID 时使用 Core 配置的默认
 判断模型。声明 `decision.ask`。
 
+### 独立 Agent
+
+声明 `agent.run` 后，使用 `await ctx.agent.create()` 创建一个从空历史开始的 Agent。
+它不继承主会话的人格、历史或工具，也不会切换聊天当前选中的对话。
+下面的插件给 Agent 一个查询价格的私有工具，再把最终回答发给用户。
+
+```python
+from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.agents import PlainInput
+
+
+async def price(item: str) -> str:
+    """查询商品单价。"""
+    return {"茶": "每杯 5 元", "咖啡": "每杯 10 元"}.get(item, "暂无报价")
+
+
+class Quote(Star):
+    @on.command("quote")
+    async def quote(self, event: MessageEvent):
+        agent = await self.context.agent.create(
+            system_prompt="使用工具查询商品价格，再计算总价。",
+            tools=[price],
+        )
+        async with agent:
+            run = await agent.run_turn(input_message=[PlainInput("两杯茶多少钱？")])
+            result = await run.result()
+        yield event.plain_result(result.text)
+```
+
+- 省略 `provider_id` 时，Host 按创建时所在的会话选择聊天模型。后台调用使用全局默认值。也可以显式指定聊天 Provider 的实例 ID。
+- `tools` 默认为空。直接传入异步函数或 `Tool` 实例时，只有该 Agent 可以使用，无需全局注册。也可以按名称传入当前插件已注册且启用的工具。每轮默认最多执行 30 步，可用 `max_steps` 调整。
+- 在 `async with` 内可多次调用 `agent.run_turn()`，也可用 `await run.follow_up(input_message=...)` 继续对话。用 `run.events()` 观察运行事件，或用 `await run.result()` 获取最终结果。独立 Agent 不自动投递消息，也不接受 `send_to_user=True`。
+- 默认只在内存中保留历史，`agent.conversation_id` 为 `None`。设置 `persistent=True` 后，Host 将历史和具名系统指令保存到独立对话，`agent.conversation_id` 返回其 ID。目前不提供 `resume()`。
+- 退出 `async with` 会关闭 Agent，释放临时资源和私有工具，已持久化的历史仍保留。如果需要跨处理器使用，保留句柄并在结束时调用 `await agent.close()`。
+
+### 会话 Agent
+
 `ctx.agent.run_turn(input_message=[PlainInput("你好")])` 向当前聊天
 提交一轮，沿用会话配置。声明 `agent.run`。输入、输出及运行事件类型位于
 `astrbot_plugin.agents`。图片和文件输入使用 HTTP(S) URL 或上传后得到的
-`AssetRef`。默认继承同一 UMO 下当前事件的身份。也可以传
+`AssetRef`。默认关联同一 UMO 下的当前事件。Host 使用插件身份执行，不继承发送者的管理员权限。也可以传
 `source_event=event` 显式指定来源，省略 `umo` 时使用该事件的 UMO。
 显式指定的事件须由 Host 提供，且仍处于处理期间。
 通过 `conversation_id=cid` 可选择已保存的对话。在后台任务中，Core
@@ -960,6 +997,8 @@ Question / Answer 类型位于 `astrbot_plugin.decision`，支持 choice、boole
 通过 `output.ready` 获取准备好的输出。传入的 JSON `metadata` 在该轮事件上
 可通过 `event.get_extra("agent_metadata", {})` 读取。Runner 断线后，Host 会清理句柄并取消
 该 Runner 提交的未完成 turn。
+
+### 对话与交互
 
 `ctx.conversations` 使用 Core 的对话接口。用
 `get_curr_conversation_id(str(event.umo))` 取得选中的对话 ID，

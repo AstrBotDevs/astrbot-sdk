@@ -63,8 +63,10 @@ The current minimum implementation includes:
   flow-controlled streaming over the capability yield/ack protocol;
 - `ctx.llm.embed/transcribe/synthesize` (llm.embed, speech.transcribe,
   speech.synthesize), with ambient UMO provider selection;
-- `ctx.llm.run_agent` (llm.agent): the built-in tool-loop agent with a
-  plugin-scoped toolset, reserving custom agent runner fields;
+- `ctx.agent.run_turn()` for the configured chat Agent and
+  [`ctx.agent.create()`](./docs/plugin-api-v1.md#独立-agent) for an independent
+  Agent with its own provider, instructions, tools and optional saved history.
+  Both use the `agent.run` capability;
 - `hooks.*` Pipeline hooks with write-tracked in-place DTO modification and
   modify-capability-gated write application (12 stages including lifecycle
   and error notification hooks);

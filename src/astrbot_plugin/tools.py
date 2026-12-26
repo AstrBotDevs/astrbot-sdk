@@ -193,9 +193,53 @@ class ToolService:
         """
         self._ctx = ctx
 
+    def _bind(
+        self,
+        tool: ToolDefinition | ToolHandler | Tool,
+        handler: ToolHandler | None = None,
+        *,
+        prefix: str,
+    ) -> tuple[ToolDefinition, str]:
+        """Bind a callback in this Runner without publishing it to the Host.
+
+        Args:
+            tool: Tool definition, async function or Tool instance.
+            handler: Implementation for an explicit definition.
+            prefix: Scope of the handler ID.
+
+        Returns:
+            The portable definition and local handler ID.
+        """
+        params = None
+        if isinstance(tool, Tool):
+            name = getattr(tool, "name", "")
+            if not isinstance(name, str) or not name:
+                raise InvalidPluginDefinition("tool class must declare a name")
+            handler = tool.call
+            description = tool.description or _description_of(handler) or name
+            params = tool.params
+        elif isinstance(tool, ToolDefinition):
+            name, description = tool.name, tool.description
+        elif handler is None and inspect.iscoroutinefunction(tool):
+            handler = tool
+            name = getattr(handler, "__name__", "")
+            if not name:
+                raise InvalidPluginDefinition("tool handler must have a name")
+            description = _description_of(handler) or name
+        else:
+            raise InvalidPluginDefinition("expected a Tool or an async tool handler")
+        if not inspect.iscoroutinefunction(handler):
+            raise InvalidPluginDefinition("dynamic tool handler must be async")
+        if params is None:
+            params = tuple(tool_params_schema(handler, handler_label=f"tool {name!r}"))
+        definition = ToolDefinition(name=name, description=description, params=params)
+        handler_id = f"{prefix}:{uuid.uuid4().hex[:16]}"
+        self._ctx._register_dynamic_tool(handler_id, handler)
+        return definition, handler_id
+
     async def register(
         self,
-        tool: ToolDefinition | ToolHandler,
+        tool: ToolDefinition | ToolHandler | Tool,
         handler: ToolHandler | None = None,
     ) -> ToolRef:
         """Register one dynamic tool with the Host agent.
@@ -218,56 +262,17 @@ class ToolService:
             InvalidPluginDefinition: The handler is invalid.
             CapabilityDenied: llm.tool.register was not granted.
         """
-        declared_params: tuple[ToolParam, ...] | None = None
-        if isinstance(tool, Tool):
-            instance = tool
-            if not isinstance(instance.name, str) or not instance.name:
-                raise InvalidPluginDefinition("tool class must declare a name")
-            handler = instance.call
-            declared_params = instance.params
-            tool = ToolDefinition(
-                name=instance.name,
-                description=(
-                    instance.description
-                    or _description_of(instance.call)
-                    or instance.name
-                ),
-                params=instance.params if instance.params is not None else (),
-            )
-        elif handler is None:
-            if not callable(tool) or isinstance(tool, ToolDefinition):
-                raise InvalidPluginDefinition(
-                    "register requires a handler, a Tool, or a ToolDefinition"
-                )
-            handler = tool
-            tool = ToolDefinition(
-                name=handler.__name__,
-                description=_description_of(handler) or handler.__name__,
-            )
-        if not inspect.iscoroutinefunction(handler):
-            raise InvalidPluginDefinition("dynamic tool handler must be async")
-        params = (
-            tool.params
-            if declared_params is not None
-            else tuple(tool_params_schema(handler, handler_label=f"tool {tool.name!r}"))
-        )
-        definition = ToolDefinition(
-            name=tool.name,
-            description=tool.description,
-            params=params,
-        )
-        handler_id = f"dynamic:{uuid.uuid4().hex[:16]}"
-        self._ctx._register_dynamic_tool(handler_id, handler)
+        definition, handler_id = self._bind(tool, handler, prefix="dynamic")
         try:
             await self._ctx._invoke_capability(
                 "llm.tool.register",
                 "register",
                 {"definition": definition, "handler_id": handler_id},
             )
-        except Exception:
+        except BaseException:
             self._ctx._unregister_dynamic_tool(handler_id)
             raise
-        return ToolRef(name=tool.name, handler_id=handler_id)
+        return ToolRef(name=definition.name, handler_id=handler_id)
 
     async def unregister(self, tool: ToolRef) -> None:
         """Remove one dynamically registered tool.

@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Literal, get_args
+from typing import TYPE_CHECKING, Literal, get_args
 
 from .assets import AssetRef
 from .conversations import Message
-from .errors import CapabilityDenied, InvalidRequest
-from .events import UMO, MessageEvent
+from .errors import InvalidRequest
+from .events import UMO
 from .protocol_registry import JSONValue, register_protocol_dataclass
 
 if TYPE_CHECKING:
@@ -100,52 +100,6 @@ class Transcript:
     """Speech-to-text transcription result."""
 
     text: str
-
-
-@register_protocol_dataclass
-@dataclass(frozen=True, slots=True)
-class AgentRequest:
-    """Request for one agent loop run.
-
-    ``input`` is the Responses-style unified input: a plain string (single
-    user message), one Message, or a tuple mixing both. Multimodal content
-    travels inside Message.content parts.
-    ``agent`` is reserved for custom agent runners: None selects the built-in
-    tool-loop agent. ``steps`` on AgentResponse is likewise reserved.
-
-    ``tools`` selects the tools by name: None offers no
-    tools, while a name tuple offers exactly those tools. ``event`` carries
-    the triggering event and defaults to the ambient one.
-    """
-
-    input: str | Message | tuple[Message, ...] = ""
-    system_prompt: str | None = None
-    provider_id: str | None = None
-    umo: UMO | None = None
-    max_steps: int = 30
-    agent: str | None = None
-    tools: tuple[str, ...] | None = None
-    event: MessageEvent | None = None
-
-
-@register_protocol_dataclass
-@dataclass(frozen=True, slots=True)
-class AgentStep:
-    """One recorded step of an agent run (reserved)."""
-
-    tool: str
-    arguments: Mapping[str, Any]
-    result: str | None = None
-
-
-@register_protocol_dataclass
-@dataclass(frozen=True, slots=True)
-class AgentResponse:
-    """Final result of one agent loop run."""
-
-    text: str
-    reasoning_content: str | None = None
-    steps: tuple[AgentStep, ...] = ()
 
 
 class LLMService:
@@ -339,44 +293,6 @@ class LLMService:
             },
         )
         return result["asset"]
-
-    async def run_agent(self, request: AgentRequest) -> AgentResponse:
-        """Run the built-in tool-loop agent with this plugin's own tools.
-
-        Requires both the llm.agent and llm.generate capabilities. Tool calls
-        made by the agent execute in this plugin and remain subject to its
-        capability grants.
-        """
-        if not self._ctx.capabilities.has("llm.generate"):
-            raise CapabilityDenied("run_agent requires the llm.generate capability")
-        if request.agent is not None:
-            raise InvalidRequest("custom agent runners are not available yet")
-        payload = {
-            "messages": [
-                message for item in _normalize_input(request.input) for message in item
-            ]
-            if not isinstance(request.input, str)
-            else None,
-            "prompt": request.input if isinstance(request.input, str) else None,
-            "system_prompt": request.system_prompt,
-            "provider_id": request.provider_id,
-            "umo": (
-                request.umo if request.umo is not None else self._ctx._ambient_umo()
-            ),
-            "max_steps": request.max_steps,
-            "tools": list(request.tools) if request.tools is not None else None,
-            "event": (
-                request.event
-                if request.event is not None
-                else self._ctx._ambient_event()
-            ),
-        }
-        result = await self._ctx._invoke_capability(
-            "llm.agent",
-            "run",
-            payload,
-        )
-        return result["response"]
 
     def stream(
         self,

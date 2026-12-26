@@ -34,14 +34,6 @@
   （`ctx.capabilities` 快照替换），需要 Host → Runner 的更新通道。
 - [ ] **配额与可观测性**：KV 的大小限制与配额（文档已承诺）；capability
   调用/拒绝的审计日志增强与 metrics。
-## event-context 合并后的跟进
-
-主仓库的 conversation 后端将重构为 event log（线性事件 + 完整 rebase，
-分支在 AstrBot-event-context）。合并后跟进：
-
-- [ ] custom agent runner 的 `AgentStep`/`AgentEvent` 直接采用 event-context
-  的类型化 agent 事件（turn/request/tool/message/rebase + event_id），
-  填充当前预留的 `AgentResponse.steps`。
 
 ## SDK 服务
 

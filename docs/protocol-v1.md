@@ -226,6 +226,21 @@ Host                         Runner
  | --------------------------> |
 ```
 
+### 独立 Agent
+
+下列操作均由 `agent.run` 授权。Host 按 Runner 连接管理 Agent 和 turn 句柄。
+
+| 操作 | 输入 | 返回 |
+| --- | --- | --- |
+| `create` | `provider_id`、`system_prompt`、`tools`、`persistent`、`max_steps`，以及供选择 Provider 使用的可空 `umo` | `{agent_id, conversation_id}`，临时对话的 `conversation_id` 为 `null` |
+| `run_created_turn` | `agent_id` 和 `input_message` | `run_id` 字符串，供 `events`、`result`、`follow_up` 等操作使用 |
+| `close` | `agent_id` | `null` |
+
+`tools` 是有序列表。字符串指本插件已注册且启用的工具名。私有工具传输
+`{definition, handler_id}`，其中 `definition` 是编码后的 `ToolDefinition`。
+Host 通过 `invoke_tool` 回调相同 Runner，私有工具不进入全局工具表。
+Runner 在创建失败或关闭 Agent 时移除对应的私有回调。
+
 ## 插件资源
 
 Host 能直接读取插件目录时，`PluginClient` 在初始化时发送 `remote=false`。
