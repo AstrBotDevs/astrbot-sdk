@@ -240,6 +240,8 @@ async def test_event_asset_uses_current_host_token() -> None:
     for lifetime in ("event", timedelta(0), timedelta(seconds=-1)):
         with pytest.raises(InvalidRequest):
             await assets.upload(b"data", lifetime=lifetime)
+        with pytest.raises(InvalidRequest):
+            await assets.retain(AssetRef("ast_1"), lifetime=lifetime)
     host.assert_not_awaited()
     token = assets._ctx._bind_ambient_event(replace(make_event(), _source_token="t"))
     try:
@@ -255,6 +257,33 @@ async def test_event_asset_uses_current_host_token() -> None:
         )
     finally:
         assets._ctx._reset_ambient_event(token)
+
+
+@pytest.mark.asyncio
+async def test_retain_keeps_bytes_on_host_and_scopes_the_new_reference() -> None:
+    source = AssetRef("evt_1", filename="cat.png", size=123)
+    retained = AssetRef("ast_1", filename="cat.png", size=123)
+    host = AsyncMock(return_value={"asset": retained})
+    assets = make_assets(invoker=host)
+    token = assets._ctx._bind_ambient_event(replace(make_event(), _source_token="t"))
+    try:
+        assert await assets.retain(source) == retained
+        payload = {"asset_id": source.id, "media_source_token": "t"}
+        host.assert_awaited_once_with("assets.transfer", "retain", payload)
+        await assets.retain(source, lifetime="event")
+        host.assert_awaited_with(
+            "assets.transfer", "retain", {**payload, "source_token": "t"}
+        )
+    finally:
+        assets._ctx._reset_ambient_event(token)
+    await assets.retain(retained, lifetime="temporary")
+    host.assert_awaited_with(
+        "assets.transfer", "retain", {"asset_id": retained.id, "ttl_seconds": 3600.0}
+    )
+    await assets.retain(retained, lifetime=timedelta(seconds=1.5))
+    host.assert_awaited_with(
+        "assets.transfer", "retain", {"asset_id": retained.id, "ttl_seconds": 1.5}
+    )
 
 
 @pytest.mark.asyncio

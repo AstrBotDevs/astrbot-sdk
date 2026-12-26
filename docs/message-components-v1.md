@@ -80,7 +80,7 @@ SDK 在以下时机把本地来源替换为 `AssetRef`：
 
 ## 资产传输协议
 
-`assets.transfer` 默认授予。SDK 在 `stat`、`read` 和 `release` 的输入中自动附带可用的 `media_source_token`。
+`assets.transfer` 默认授予。SDK 在 `stat`、`read`、`retain` 和 `release` 的输入中自动附带可用的 `media_source_token`。
 
 ### 上传（Runner → Host）
 
@@ -102,6 +102,14 @@ release              {asset_id, source_token?, media_source_token?} -> {}
   `_scoped` 操作，在同一层添加 `source_token`（当前事件）或 `ttl_seconds`
   （有限正浮点秒数）。旧 Host 不支持时直接报错，不回退为持久化上传。
 - 分片传输或提交失败、任务取消时，SDK 会尝试 `upload_abort`。
+
+### 在 Host 留存副本
+
+```text
+retain  {asset_id, media_source_token?, ...scope}  -> {asset}
+```
+
+Host 根据 `asset_id` 读取当前事件的媒体或调用插件已有的资产，为该插件生成独立的新引用。原引用的生命周期不变。省略 `scope` 时持久保存，也可按上传规则传入 `source_token` 或 `ttl_seconds`。请求和响应均不携带文件内容。
 
 ### 下载（Host → Runner，拉模式）
 

@@ -687,7 +687,17 @@ Image.from_bytes(data, media_type="image/png")
 
 同一事件里，多个插件收到同一份入站媒体时共享同一个 `AssetRef.id`。查看引用无需下载，转发图片可以直接 `yield event.image_result(image.source)`。事件结束后引用失效，请勿把入站 ID 保存到下一次调用。
 
-如果需要跨事件保存原图，在当前处理器里用 `await self.context.assets.download(ref)` 取得独立副本，再将文件存入 `self.context.data_dir`，或通过 `await self.context.assets.upload(path)` 获得持久引用。
+如果要在下次事件中使用原图，在当前处理器里调用 `retain()`。Host 直接为当前插件保存副本，图片无需传到 Runner。保存返回的新 ID，原引用仍随事件失效。
+
+```python
+from astrbot_plugin.assets import AssetRef
+
+if isinstance(image.source, AssetRef):
+    saved = await self.context.assets.retain(image.source)
+    await self.context.storage.set(f"favorite/{event.message.id}", saved.id)
+```
+
+下次可用 `AssetRef(saved_id)` 恢复引用。需要在 Runner 上处理文件时，调用 `await self.context.assets.download(ref)`。
 
 本地 Runner 可以通过临时文件与 Host 交换大附件。远端 Runner 使用分块 RPC。
 两种方式都保留原文件，下载结果都是插件可独立修改和删除的副本。插件无需判断运行位置。
@@ -712,7 +722,7 @@ async with self.context.assets.temporary(path, media_type="image/png") as ref:
 
 退出代码块时 SDK 会请求释放，即使发生异常或任务取消。文件另有一小时的有效期，适用于 Runner 意外退出的情况。主动发送应在块内 `await` 完成；消息处理器也可以在块内 `yield event.chain_result(...)` 或 `return event.chain_result(...)`，Host 会保护当前事件尚未处理的回复。不要把引用带出块交给后台任务，或在退出后才开始发送。
 
-需要跨事件使用时，可指定 `lifetime=timedelta(minutes=15)`（从 `datetime` 导入），或用 `lifetime="temporary"` 保存一小时。显式调用 `upload()` 时省略 `lifetime` 或使用 `"persistent"` 会持久保存。
+需要跨事件使用时，可指定 `lifetime=timedelta(minutes=15)`（从 `datetime` 导入），或用 `lifetime="temporary"` 保存一小时。`upload()` 和 `retain()` 接受相同的生命周期参数。省略 `lifetime` 或使用 `"persistent"` 会持久保存。
 
 不再需要时，可用 `await self.context.assets.release(ref)` 释放新版 Host 为当前插件创建的资产引用。旧版 Host 写入的资产没有所有者记录，插件无法主动删除。已交付给 Agent 或写入对话历史的附件由 Core 留存，不受 `release()` 影响。`download()` 返回的 Runner 本地文件仍由调用方自行删除。
 

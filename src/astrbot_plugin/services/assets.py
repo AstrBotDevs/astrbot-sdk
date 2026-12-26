@@ -31,6 +31,8 @@ _CHUNK_BYTES = 256 * 1024
 # Small uploads cost less inline than an extra RPC and two filesystem copies.
 _LOCAL_FILE_THRESHOLD = 128 * 1024
 
+AssetLifetime = Literal["persistent", "event", "temporary"] | timedelta
+
 
 class AssetService:
     """Transfer media blobs between the Runner and the Host asset store."""
@@ -43,14 +45,31 @@ class AssetService:
         """
         self._ctx = ctx
 
+    def _lifetime_scope(self, lifetime: AssetLifetime) -> dict[str, str | float]:
+        """Encode the requested lifetime for a new Host asset."""
+        if lifetime == "persistent":
+            return {}
+        if lifetime == "event":
+            event = self._ctx._ambient_event()
+            if event is None or not event._source_token:
+                raise InvalidRequest("event lifetime requires an active Host event")
+            return {"source_token": event._source_token}
+        if lifetime == "temporary":
+            return {"ttl_seconds": 3600.0}
+        if isinstance(lifetime, timedelta):
+            seconds = lifetime.total_seconds()
+            if not math.isfinite(seconds) or seconds <= 0:
+                raise InvalidRequest("asset lifetime must be positive and finite")
+            return {"ttl_seconds": seconds}
+        raise InvalidRequest("unknown asset lifetime")
+
     async def upload(
         self,
         source: Path | bytes,
         *,
         filename: str | None = None,
         media_type: str | None = None,
-        lifetime: Literal["persistent", "event", "temporary"]
-        | timedelta = "persistent",
+        lifetime: AssetLifetime = "persistent",
     ) -> AssetRef:
         """Upload a local blob into the Host asset store.
 
@@ -70,22 +89,7 @@ class AssetService:
         Raises:
             InvalidRequest: The lifetime is invalid or the event is unavailable.
         """
-        scope: dict[str, str | float] = {}
-        if lifetime == "event":
-            event = self._ctx._ambient_event()
-            if event is None or not event._source_token:
-                raise InvalidRequest("event lifetime requires an active Host event")
-            scope["source_token"] = event._source_token
-        elif lifetime == "temporary":
-            scope["ttl_seconds"] = 3600.0
-        elif isinstance(lifetime, timedelta):
-            seconds = lifetime.total_seconds()
-            if not math.isfinite(seconds) or seconds <= 0:
-                raise InvalidRequest("asset lifetime must be positive and finite")
-            scope["ttl_seconds"] = seconds
-        elif lifetime != "persistent":
-            raise InvalidRequest("unknown asset lifetime")
-
+        scope = self._lifetime_scope(lifetime)
         directory = transfer_directory()
         if isinstance(source, Path):
             size = (await asyncio.to_thread(source.stat)).st_size
@@ -150,6 +154,32 @@ class AssetService:
                     _ASSETS_CAPABILITY, "upload_abort", {"upload_id": upload_id}
                 )
             raise
+
+    async def retain(
+        self,
+        asset: AssetRef,
+        *,
+        lifetime: AssetLifetime = "persistent",
+    ) -> AssetRef:
+        """Keep a plugin-owned copy on the Host without downloading it.
+
+        Args:
+            asset: Media from the active event or an asset owned by this plugin.
+            lifetime: Same as upload(), persistent by default.
+
+        Returns:
+            A new reference with an independent lifetime. The source is unchanged.
+
+        Raises:
+            InvalidRequest: The lifetime is invalid or the event is unavailable.
+            CapabilityDenied: The source is expired or inaccessible.
+        """
+        result = await self._ctx._invoke_capability(
+            _ASSETS_CAPABILITY,
+            "retain",
+            {"asset_id": asset.id, **self._lifetime_scope(lifetime)},
+        )
+        return result["asset"]
 
     async def release(self, asset: AssetRef) -> None:
         """Release an asset, allowing a pending event reply to finish first.

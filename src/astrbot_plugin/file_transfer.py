@@ -58,6 +58,17 @@ def _write_file(source: BinaryIO | bytes, target: Path, size: int) -> None:
             raise InvalidRequest("file grew during transfer")
 
 
+async def snapshot_file(source: BinaryIO, target: Path, size: int) -> None:
+    """Copy an exact byte count off the event loop before releasing the source.
+
+    Args:
+        source: Open reader owned and validated by the caller.
+        target: New private staging path. The caller cleans up failed copies.
+        size: Number of bytes reserved against the receiver's quota.
+    """
+    await _run_transfer(_write_file, source, target, size)
+
+
 class FileTicket:
     """A single Host-chosen name under the current Runner's private directory."""
 
@@ -158,7 +169,7 @@ class FileTicket:
             size: Byte count reserved against the plugin's quota.
         """
         with self.open(size) as source:
-            await _run_transfer(_write_file, source, target, size)
+            await snapshot_file(source, target, size)
 
     async def claim(self, target: Path, size: int) -> None:
         """Take ownership of the disposable download copy, across devices if needed.
