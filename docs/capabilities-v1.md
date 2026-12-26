@@ -406,7 +406,7 @@ Host 从本地配置、模型元数据缓存和 Embedding Provider 的 `get_dim(
 包括显式模型提供商选择和图片请求改道。
 
 `llm.observe` 允许读取当前输入、按需获取系统提示词和历史消息。下载其中的媒体文件还需 `assets.transfer`。
-`llm.modify` 允许调用 [LLMRequest 的修改方法](./plugin-api-v1.md#读取和修改-llm-请求) 切换提供商和模型、替换用户提示词、追加用户内容和历史消息。系统提示词及已有历史不可修改。
+`llm.modify` 允许调用 [LLMRequest 的修改方法](./plugin-api-v1.md#读取和修改-llm-请求) 切换提供商和模型、替换用户提示词、追加用户内容和历史消息，以及设置或移除本插件的[系统指令段](./plugin-api-v1.md#声明系统指令段)。插件不能覆盖完整系统提示词、其他插件的指令段或已有历史。
 
 不提供 `get_using_provider()` 或 `get_provider_by_id()` 形式的 Provider 代理。SDK 接口直接表达操作。
 

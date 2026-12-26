@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from dataclasses import replace
 from types import MappingProxyType
@@ -14,6 +15,9 @@ from .protocol.codec import decode_value
 
 if TYPE_CHECKING:
     from .context import PluginContext
+
+_SECTION_NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}")
+_MAX_SECTION_EDITS = 128
 
 
 def _freeze(value: Any) -> Any:
@@ -57,8 +61,10 @@ class LLMRequest:
         "_input",
         "_model",
         "_ops",
+        "_prompt_blocks",
         "_provider_id",
         "_request_id",
+        "_section_edits",
         "_streams",
         "_system_prompt",
     )
@@ -77,6 +83,8 @@ class LLMRequest:
         self._extra_count: int = payload["input_extra_count"]
         self._appended: list[Message] = []
         self._ops: list[dict[str, Any]] = []
+        self._section_edits = 0
+        self._prompt_blocks: list[tuple[str | None, str, bool]] | None = None
         self._system_prompt: str | None = None
         self._streams: dict[AsyncIterator[Any], asyncio.Future[Any]] = {}
 
@@ -108,15 +116,89 @@ class LLMRequest:
         return self._ctx
 
     async def get_system_prompt(self) -> str:
-        """Fetch the read-only system prompt once per hook."""
+        """Read the prompt once per hook and include pending section edits.
+
+        Returns:
+            The current system prompt with this hook's pending edits applied.
+
+        Raises:
+            InvalidRequest: The hook has ended.
+        """
         ctx = self._context()
-        if self._system_prompt is None:
+        if self._system_prompt is not None:
+            return self._system_prompt
+        if self._prompt_blocks is None:
+            payload: dict[str, Any] = {"request_id": self._request_id}
+            if ctx.capabilities.has("llm.modify"):
+                payload["sections"] = True
             prompt = await ctx._invoke_capability(
-                "llm.observe", "get_system_prompt", {"request_id": self._request_id}
+                "llm.observe", "get_system_prompt", payload
             )
             self._context()
-            self._system_prompt = prompt
+            if isinstance(prompt, str):
+                self._system_prompt = prompt
+                return prompt
+            self._prompt_blocks = prompt
+
+        # Anonymous positions preserve other plugins' text and legacy writes.
+        # Only this plugin's own named sections are addressable.
+        blocks = {
+            name if name is not None else index: (text, plugin)
+            for index, (name, text, plugin) in enumerate(self._prompt_blocks)
+        }
+        for edit in self._ops:
+            if edit["op"] == "set_system_section":
+                blocks[edit["name"]] = (edit["value"], True)
+            elif edit["op"] == "remove_system_section":
+                blocks.pop(edit["name"], None)
+        parts = []
+        for text, plugin in blocks.values():
+            if parts and plugin:
+                parts.append("\n\n")
+            parts.append(text)
+        self._system_prompt = "".join(parts)
         return self._system_prompt
+
+    def set_system_section(self, name: str, text: str) -> None:
+        """Add a system instruction or update it in place for this request.
+
+        Args:
+            name: Plugin-local identifier of up to 64 letters, digits, _ or -.
+            text: Nonblank instruction, up to 64 KiB in UTF-8.
+
+        Raises:
+            CapabilityDenied: The Host has not granted llm.modify.
+            InvalidRequest: The name, text, hook scope or operation count is invalid.
+        """
+        self._context(write=True)
+        if self._section_edits >= _MAX_SECTION_EDITS:
+            raise InvalidRequest("too many system section edits")
+        if not isinstance(name, str) or not _SECTION_NAME.fullmatch(name):
+            raise InvalidRequest("invalid system section name")
+        if not isinstance(text, str) or not text.strip() or len(text.encode()) > 65536:
+            raise InvalidRequest("invalid system section text")
+        self._section_edits += 1
+        self._system_prompt = None
+        self._ops.append({"op": "set_system_section", "name": name, "value": text})
+
+    def remove_system_section(self, name: str) -> None:
+        """Withdraw this plugin's named section from the current request.
+
+        Args:
+            name: The plugin-local section identifier.
+
+        Raises:
+            CapabilityDenied: The Host has not granted llm.modify.
+            InvalidRequest: The name, hook scope or operation count is invalid.
+        """
+        self._context(write=True)
+        if self._section_edits >= _MAX_SECTION_EDITS:
+            raise InvalidRequest("too many system section edits")
+        if not isinstance(name, str) or not _SECTION_NAME.fullmatch(name):
+            raise InvalidRequest("invalid system section name")
+        self._section_edits += 1
+        self._system_prompt = None
+        self._ops.append({"op": "remove_system_section", "name": name})
 
     async def get_contexts(self, *, limit: int, offset: int = 0) -> tuple[Message, ...]:
         """Read recent messages in chronological order.
