@@ -105,9 +105,8 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | Capability | 允许的行为 |
 | --- | --- |
 | `decision.ask` | 调用 Core 配置的判断模型，批量获取结构化结果 |
-| `agent.run` | 调用已配置的会话 Agent，读取并控制自己提交的 turn |
+| `agent.run` | 调用会话 Agent 或创建独立 Agent，读取并控制自己提交的 turn |
 | `llm.generate` | 调用聊天模型、流式生成，并读取可用聊天 Provider 的公开元数据 |
-| `llm.agent` | 启动可执行 Tool 的多步 Agent loop |
 | `llm.embed` | 调用 Embedding Provider |
 | `llm.rerank` | 调用重排模型并返回原文档索引和相关度 |
 | `speech.transcribe` | 调用 STT Provider |
@@ -119,7 +118,9 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 
 `llm.generate` 返回 SDK DTO。`ctx.llm.generate()` 用 `chat_provider_id` 指定聊天 Provider。
 
-调用 `ctx.llm.run_agent` 必须同时拥有 `llm.generate` 和 `llm.agent`。Agent 调用插件 Tool 时，Tool handler 仍受当前插件授权约束。
+`ctx.agent.create()` 和 `ctx.agent.run_turn()` 都使用 `agent.run`。
+独立 Agent 可直接使用插件传入的私有工具，无需 `llm.tool.register`。
+按名称选用工具时，Host 只允许当前插件已注册且启用的工具。工具回调仍受插件自身的授权约束。
 
 注册 hook 需要对应域的 `.observe`。应用 hook 的修改或 Decision 需要对应域的 `.modify`；`.modify` 隐含对应域的 `.observe`。
 
@@ -336,6 +337,44 @@ Host 可以直接匹配两种内置过滤器。`DefaultSessionFilter` 按 UMO �
 
 Host 向等待方成功投递消息后才停止传播。若等待已结束，迟到的消息继续走正常流水线。`next()` 逐轮重置 Host 侧计时，超时抛出 `TimeoutError`。退出 `async with` 即释放会话认领。
 
+### Agent
+
+```python
+class AgentService:
+    async def create(
+        self,
+        *,
+        provider_id: str | None = None,
+        system_prompt: str = "",
+        tools: Sequence[str | ToolHandler | Tool] = (),
+        persistent: bool = False,
+        max_steps: int = 30,
+    ) -> Agent: ...
+
+    async def run_turn(
+        self,
+        *,
+        input_message: Sequence[InputComponent],
+        umo: UMO | None = None,
+        send_to_user: bool = True,
+        source_event: MessageEvent | None = None,
+        conversation_id: str | None = None,
+        metadata: dict[str, JSONValue] | None = None,
+    ) -> AgentRun: ...
+
+
+class Agent:
+    conversation_id: str | None
+
+    async def run_turn(
+        self, *, input_message: Sequence[InputComponent]
+    ) -> AgentRun: ...
+    async def close(self) -> None: ...
+```
+
+`ctx.agent.run_turn()` 沿用目标会话的配置。`ctx.agent.create()` 返回可多次调用的
+[独立 Agent](./plugin-api-v1.md#独立-agent)，由插件自行处理输出。
+
 ### LLM
 
 ```python
@@ -374,7 +413,6 @@ class LLMService:
         batching: Batching = "moderate",
     ) -> AsyncIterator[ChatChunk]: ...
 
-    async def run_agent(self, request: AgentRequest) -> AgentResponse: ...
     async def embed(self, request: EmbeddingRequest) -> EmbeddingResponse: ...
     async def transcribe(self, request: TranscriptionRequest) -> Transcript: ...
     async def synthesize(self, request: SpeechRequest) -> AssetRef: ...
@@ -592,7 +630,7 @@ class PluginRegistryService:
 | LLM、Agent、Tool 和消息 Pipeline hook | `hooks.*` |
 | `get_using_provider`、`get_provider_by_id` | `ctx.llm.current_provider`、`ctx.llm.list_providers` |
 | `provider.text_chat`、`context.llm_generate` | `ctx.llm.generate` |
-| `context.tool_loop_agent` | `ctx.llm.run_agent` |
+| `context.tool_loop_agent` | `ctx.agent.create()` 后调用 `agent.run_turn()` |
 | `conversation_manager` | `ctx.conversations` |
 | `persona_manager` | `ctx.personas` |
 | `event.bot.api.call_action` | 无对应 SDK 接口 |

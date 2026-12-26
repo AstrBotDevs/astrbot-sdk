@@ -32,7 +32,6 @@ _AMBIENT_EVENT: ContextVar[tuple[PluginContext, MessageEvent] | None] = ContextV
 _EVENT_MEDIA_CAPABILITIES = frozenset(
     {
         "agent.run",
-        "llm.agent",
         "llm.generate",
         "speech.transcribe",
         "conversation.write",

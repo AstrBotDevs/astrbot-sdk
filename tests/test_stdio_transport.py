@@ -499,8 +499,8 @@ class TestPlugin(Star):
     @on.command("escape")
     async def escape(self):
         await self.context._host_capability_invoker(
-            "llm.agent",
-            "run_agent",
+            "agent.run",
+            "create",
             {},
         )
 """,
@@ -517,7 +517,7 @@ class TestPlugin(Star):
         called = True
 
     client = StdioPluginClient(plugin_root, capability_handler=invoke_host)
-    grants = CapabilitySet.from_ids("llm.generate", "llm.agent")
+    grants = CapabilitySet.from_ids("llm.generate", "agent.run")
 
     try:
         handshake = await client.start(granted_capabilities=grants)
