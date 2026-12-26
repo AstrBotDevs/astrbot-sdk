@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -19,8 +20,11 @@ from astrbot_plugin.messages import MessageChain
 from astrbot_plugin.protocol.codec import decode_value, encode_value
 
 
-def test_request_is_read_only_and_checks_edits_before_recording() -> None:
-    ctx = SimpleNamespace(capabilities=CapabilitySet.from_ids("llm.observe"))
+async def test_request_is_read_only_and_checks_edits_before_recording() -> None:
+    ctx = SimpleNamespace(
+        capabilities=CapabilitySet.from_ids("llm.observe"),
+        _invoke_capability=AsyncMock(return_value="system"),
+    )
     request = build_stage_dto(
         "llm_request",
         {
@@ -42,6 +46,16 @@ def test_request_is_read_only_and_checks_edits_before_recording() -> None:
         request.set_prompt("bad")
     assert request.input.content == "hi"
 
+    assert await request.get_system_prompt() == "system"
+    assert await request.get_system_prompt() == "system"
+    ctx._invoke_capability.assert_awaited_once_with(
+        "llm.observe", "get_system_prompt", {"request_id": "r"}
+    )
+    with pytest.raises(CapabilityDenied, match="llm.modify"):
+        request.set_system_section("style", "forbidden")
+    with pytest.raises(CapabilityDenied, match="llm.modify"):
+        request.remove_system_section("style")
+
     ctx.capabilities = CapabilitySet.from_ids("llm.observe", "llm.modify")
     for message in (
         Message("system", "bad"),
@@ -52,6 +66,72 @@ def test_request_is_read_only_and_checks_edits_before_recording() -> None:
         with pytest.raises(InvalidRequest):
             request.append_context(message)
     assert request._write_ops() == []
+
+
+async def test_system_sections_read_pending_edits_with_one_lazy_lookup() -> None:
+    calls = []
+
+    async def invoke(capability, operation, payload):
+        calls.append((capability, operation, payload))
+        return [[None, "base", False], ["style", "old", True], [None, "tail", True]]
+
+    request = LLMRequest(
+        SimpleNamespace(
+            capabilities=CapabilitySet.from_ids("llm.observe", "llm.modify"),
+            _invoke_capability=invoke,
+        ),
+        {
+            "request_id": "active",
+            "input": Message("user", "hi"),
+            "has_prompt": True,
+            "input_extra_count": 0,
+            "context_count": 0,
+        },
+    )
+    with pytest.raises(InvalidRequest):
+        request.set_system_section("style", "字" * 21846)
+    with pytest.raises(InvalidRequest):
+        request.remove_system_section("other/style")
+    request.set_system_section("style", "new")
+    assert not calls
+    assert await request.get_system_prompt() == "base\n\nnew\n\ntail"
+    request.remove_system_section("style")
+    assert await request.get_system_prompt() == "base\n\ntail"
+    request.set_system_section("style", "last")
+    assert await request.get_system_prompt() == "base\n\ntail\n\nlast"
+    assert calls == [
+        ("llm.observe", "get_system_prompt", {"request_id": "active", "sections": True})
+    ]
+    assert request._write_ops() == [
+        {"op": "set_system_section", "name": "style", "value": "new"},
+        {"op": "remove_system_section", "name": "style"},
+        {"op": "set_system_section", "name": "style", "value": "last"},
+    ]
+
+
+def test_system_section_limit_only_counts_section_edits() -> None:
+    request = LLMRequest(
+        SimpleNamespace(
+            capabilities=CapabilitySet.from_ids("llm.observe", "llm.modify")
+        ),
+        {
+            "request_id": "active",
+            "input": Message("user", "hi"),
+            "has_prompt": True,
+            "input_extra_count": 0,
+            "context_count": 0,
+        },
+    )
+    request.set_prompt("before")
+    for _ in range(64):
+        request.set_system_section("style", "short")
+        request.remove_system_section("style")
+    with pytest.raises(InvalidRequest, match="too many"):
+        request.set_system_section("style", "long")
+    with pytest.raises(InvalidRequest, match="too many"):
+        request.remove_system_section("style")
+    request.set_prompt("after")
+    assert len(request._write_ops()) == 130
 
 
 async def test_request_close_cancels_background_history_read_and_keeps_edits():

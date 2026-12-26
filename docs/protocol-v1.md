@@ -148,11 +148,13 @@ Host 调用 `hook.llm_request` 时只下发本次 Hook 的 `request_id`、当前
 
 Runner 用 `llm.observe` 按需读取此请求，两个操作均需传入 `request_id`。
 
-- `get_system_prompt` 返回字符串。
+- `get_system_prompt` 默认返回字符串。带 `sections: true` 时需额外具备 `llm.modify`，返回有序的 `[name | null, text, is_plugin]` 列表。仅调用方自己的指令段有名称。Runner 在本地应用待提交的指令段操作，并在每个非首位插件段前插入两个换行符。
 - `get_contexts` 接收从最旧一条起算的绝对下标 `start` 和条数 `limit`，按序流式返回 `list[Message]`。单条消息超出帧限制时，Host 改为分段发送 `{"fragment": "...", "final": false}`，最后一段标记 `final: true`。Runner 拼接片段后按 JSON 解码一条协议消息。提前结束迭代时关闭流。
 
-Hook 正常结束后，Runner 通过 `writes` 按顺序返回 `llm.modify` 操作。
-`set_provider` 带 `provider_id` 和 `model`，其余操作 `set_model`、`set_prompt`、`append_user_content`、`append_context` 均带 `value`。追加内容和消息分别使用协议中的内容段和 `Message` 编码。
+Hook 正常结束后，Runner 通过 `writes` 按顺序返回操作。所有写操作都需要 `llm.modify`。Host 在整批校验成功后才应用修改。
+
+- 系统指令段操作为 `{"op": "set_system_section", "name": "style", "value": "…"}` 和 `{"op": "remove_system_section", "name": "style"}`。Host 从连接绑定插件身份，拒绝额外字段，每批至多 128 次段操作。
+- `set_provider` 带 `provider_id` 和 `model`，其余操作 `set_model`、`set_prompt`、`append_user_content`、`append_context` 均带 `value`。追加内容和消息分别使用协议中的内容段和 `Message` 编码。
 
 ### 工具调用前 Hook
 
