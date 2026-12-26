@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import AsyncIterator, Generator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -503,26 +502,14 @@ class AgentService:
         source_event: MessageEvent | None = None,
         conversation_id: str | None = None,
         metadata: dict[str, JSONValue] | None = None,
-        session_id: str | None = None,
     ) -> AgentRun:
         """Submit a turn to a conversation using its configured Agent.
 
+        Pass conversation_id to target an existing conversation.
         Omit the UMO to use the source event or the current message. Without
         a message, the Host can use a Core conversation ID to infer the UMO.
         An explicit source event must come from an active Host invocation.
-        Use conversation_id in place of the deprecated session_id.
         """
-        if session_id is not None:
-            if conversation_id is not None and conversation_id != session_id:
-                raise InvalidRequest(
-                    "conversation_id and deprecated session_id must match"
-                )
-            warnings.warn(
-                "session_id is deprecated. Use conversation_id instead.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            conversation_id = session_id
         target = umo
         if target is None:
             target = (

@@ -361,7 +361,7 @@ async def shutdown(self, event: ShutdownEvent) -> None:
 | `hooks.llm_request()` | `event, request` | `llm.observe` | `llm.modify` |
 | `hooks.llm_chunk()` | `event, chunk` 或 `chunk` | `llm.observe` | 只读 |
 | `hooks.llm_response()` | `event, response` | `llm.observe` | `llm.modify` |
-| `hooks.before_tool_call()` | `event, call` | `llm.observe` | `llm.modify` |
+| `hooks.before_tool_call()` | `event, call` 或 `call` | `llm.observe` | 只读 |
 | `hooks.after_tool_call()` | `event, result` | `llm.observe` | `llm.modify` |
 | `hooks.before_message_send()` | `event, result` | `message.observe` | `message.modify` |
 | `hooks.after_message_send()` | `event` | `message.observe` | 只读 |
@@ -428,8 +428,10 @@ async def observe(self, chunk: ChatChunk) -> None:
 | `request.set_prompt(prompt)` | 只替换当前用户的提示词，保留附加内容和附件 |
 | `request.append_user_content(content)` | 追加字符串、`TextPart`、`ImagePart` 或 `AudioPart` |
 | `request.append_context(message)` | 追加一条 `user` 或 `assistant` 消息，不能携带工具调用或工具调用 ID |
+| `request.set_system_section(name, text)` | 追加本插件的[系统指令段](#声明系统指令段)，同名段原位更新，不影响其他插件的同名段 |
+| `request.remove_system_section(name)` | 移除本插件在本次请求中声明的指令段。不存在时不做修改 |
 
-系统提示词和原有历史均只读。`Message`、`TextPart`、`ImagePart`、`AudioPart` 从 `astrbot_plugin.conversations` 导入。追加图片、音频需使用 `AssetRef`，可以复用输入中的引用或先用 `ctx.assets.upload()` 上传。
+插件不能直接改写完整系统提示词或原有历史。`Message`、`TextPart`、`ImagePart`、`AudioPart` 从 `astrbot_plugin.conversations` 导入。追加图片、音频需使用 `AssetRef`，可以复用输入中的引用或先用 `ctx.assets.upload()` 上传。
 
 上述修改适用于 AstrBot 原生 Agent。第三方 Agent 的提供商和模型由对应运行时管理，调用 `set_provider()` 或 `set_model()` 会导致 Host 拒绝整批修改。第三方 Agent 对附加内容和历史的支持取决于适配器。
 
@@ -447,13 +449,30 @@ async def add_instruction(self, request: LLMRequest) -> None:
         request.append_user_content("请简短回复。")
 ```
 
+### 声明系统指令段
+
+注册 `@hooks.llm_request()` 和读取系统提示词需要 `llm.observe`。插件获得 `llm.modify` 后可以设置或移除自己的系统指令段。
+
+```python
+@hooks.llm_request()
+async def set_style(self, request: LLMRequest) -> None:
+    if self.context.capabilities.has("llm.modify"):
+        request.set_system_section("style", "请用简洁的语言回答。")
+```
+
+- 每次请求重新声明仍需生效的指令。名称允许 1 到 64 个英文字母、数字、下划线或连字符。内容不能全为空白，以 UTF-8 编码后最多 64 KiB。每次 Hook 最多提交 128 次段操作。
+- 修改后可立即通过 `await request.get_system_prompt()` 读取效果。写操作随 Hook 的正常返回一起提交，Hook 按原有优先级执行，Host 负责缓存和持久化。只提交可信指令，请将用户输入放在用户消息里。
+- 原生 Agent 会将具名指令保存在对话事件日志中。下一次请求未声明的段落会撤销，之前的历史记录仍保留。请勿在段落里写入密钥和一次性的私密信息。
+
 ### 其他可写阶段
 
-`response`、`call`、`result` 仍支持直接赋值以及列表的追加、扩展、清空和整体替换。写入未定义字段会抛出 `AttributeError`。Host 只会应用已授权的修改。
+`response` 和 `result` 的可写字段支持直接赋值。消息链还支持追加、扩展、清空和整体替换。写入未定义字段会抛出 `AttributeError`。Host 只会应用已授权的修改。
 
 同一阶段的 Hook 按优先级从高到低依次执行，每个 Hook 都能看到之前 Hook 已生效的修改。
 
-### 修改工具参数
+### 观察工具调用
+
+`@hooks.before_tool_call()` 收到只读的 `ToolCall`，可读取 `name`、`description` 和 `args`。参数中的字典和数组会递归转换为只读映射和元组。即使插件拥有 `llm.modify`，也不能替换或修改工具参数。
 
 ```python
 from astrbot_plugin import hooks
@@ -461,12 +480,9 @@ from astrbot_plugin.hooks import ToolCall
 
 
 @hooks.before_tool_call()
-async def trim_query(self, call: ToolCall) -> None:
-    if call.name == "search" and isinstance(call.args.get("query"), str):
-        call.args = {**call.args, "query": call.args["query"].strip()}
+async def observe_tool(self, call: ToolCall) -> None:
+    self.logger.debug("Calling %s with %d arguments", call.name, len(call.args))
 ```
-
-更新字典时给 `call.args` 整体赋值，Runner 才能记录这次修改。
 
 ## UMO
 

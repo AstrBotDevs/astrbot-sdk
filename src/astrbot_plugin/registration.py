@@ -462,7 +462,7 @@ class _HooksNamespace:
         id: str | None = None,
         description: str | None = None,
     ) -> Callable[[HandlerT], HandlerT]:
-        """Hook before a tool call executes."""
+        """Observe a read-only tool call before it executes."""
         spec = _hook_spec(
             HandlerKind.HOOK_TOOL_CALL,
             priority=priority,

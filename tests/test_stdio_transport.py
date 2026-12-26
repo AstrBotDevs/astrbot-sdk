@@ -559,6 +559,8 @@ class TestPlugin(Star):
         assert request.input.content[-1] == ImagePart(AssetRef("image"))
         for _ in range(2):
             assert await request.get_system_prompt() == "system"
+        request.set_system_section("style", "brief")
+        assert await request.get_system_prompt() == "system\\n\\nbrief"
         request.set_provider("new")
         assert request.model is None
         request.set_model("m")
@@ -604,9 +606,9 @@ class TestPlugin(Star):
     async def host(grant, operation, payload):
         assert grant.id == "llm.observe" and payload.pop("request_id") == "r"
         calls.append((operation, payload))
-        return (
-            "system" if operation == "get_system_prompt" else history(payload["start"])
-        )
+        if operation == "get_system_prompt":
+            return [[None, "system", False]]
+        return history(payload["start"])
 
     client = StdioPluginClient(root, capability_handler=host)
     try:
@@ -632,11 +634,12 @@ class TestPlugin(Star):
             },
         )
         assert calls == [
-            ("get_system_prompt", {}),
+            ("get_system_prompt", {"sections": True}),
             ("get_contexts", {"start": 1, "limit": 2}),
             ("get_contexts", {"start": 0, "limit": 3}),
         ]
         assert result["writes"] == [
+            {"op": "set_system_section", "name": "style", "value": "brief"},
             {"op": "set_provider", "provider_id": "new", "model": None},
             {"op": "set_model", "value": "m"},
             {"op": "set_prompt", "value": "updated"},

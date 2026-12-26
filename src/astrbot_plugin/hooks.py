@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from ._llm_request import LLMRequest as LLMRequest
+from ._llm_request import _freeze
 from .llm import ChatResponse
 from .messages import MessageChain
 from .protocol.codec import decode_value, encode_message_chain, encode_value
@@ -161,10 +163,16 @@ class LLMResponse(HookDTO):
     _fields = frozenset({"content", "reasoning_content"})
 
 
-class ToolCall(HookDTO):
-    """Mutable view of a pending tool call for hooks."""
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    """Read-only snapshot of a pending tool call, including nested arguments."""
 
-    _fields = frozenset({"args"})
+    name: str
+    description: str
+    args: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "args", _freeze(self.args))
 
 
 class ToolResult(HookDTO):
@@ -216,7 +224,7 @@ def build_stage_dto(
     if stage == "llm_response":
         dto: Any = LLMResponse(**payload)
     elif stage == "tool_call":
-        dto = ToolCall(**payload)
+        return ToolCall(**payload)
     elif stage == "tool_result":
         dto = ToolResult(**payload)
     elif stage == "message_result":
