@@ -361,7 +361,7 @@ async def shutdown(self, event: ShutdownEvent) -> None:
 | `hooks.llm_request()` | `event, request` | `llm.observe` | `llm.modify` |
 | `hooks.llm_chunk()` | `event, chunk` 或 `chunk` | `llm.observe` | 只读 |
 | `hooks.llm_response()` | `event, response` | `llm.observe` | `llm.modify` |
-| `hooks.before_tool_call()` | `event, call` | `llm.observe` | `llm.modify` |
+| `hooks.before_tool_call()` | `event, call` 或 `call` | `llm.observe` | 只读 |
 | `hooks.after_tool_call()` | `event, result` | `llm.observe` | `llm.modify` |
 | `hooks.before_message_send()` | `event, result` | `message.observe` | `message.modify` |
 | `hooks.after_message_send()` | `event` | `message.observe` | 只读 |
@@ -449,11 +449,13 @@ async def add_instruction(self, request: LLMRequest) -> None:
 
 ### 其他可写阶段
 
-`response`、`call`、`result` 仍支持直接赋值以及列表的追加、扩展、清空和整体替换。写入未定义字段会抛出 `AttributeError`。Host 只会应用已授权的修改。
+`response` 和 `result` 的可写字段支持直接赋值。消息链还支持追加、扩展、清空和整体替换。写入未定义字段会抛出 `AttributeError`。Host 只会应用已授权的修改。
 
 同一阶段的 Hook 按优先级从高到低依次执行，每个 Hook 都能看到之前 Hook 已生效的修改。
 
-### 修改工具参数
+### 观察工具调用
+
+`@hooks.before_tool_call()` 收到只读的 `ToolCall`，可读取 `name`、`description` 和 `args`。参数中的字典和数组会递归转换为只读映射和元组。即使插件拥有 `llm.modify`，也不能替换或修改工具参数。
 
 ```python
 from astrbot_plugin import hooks
@@ -461,12 +463,9 @@ from astrbot_plugin.hooks import ToolCall
 
 
 @hooks.before_tool_call()
-async def trim_query(self, call: ToolCall) -> None:
-    if call.name == "search" and isinstance(call.args.get("query"), str):
-        call.args = {**call.args, "query": call.args["query"].strip()}
+async def observe_tool(self, call: ToolCall) -> None:
+    self.logger.debug("Calling %s with %d arguments", call.name, len(call.args))
 ```
-
-更新字典时给 `call.args` 整体赋值，Runner 才能记录这次修改。
 
 ## UMO
 

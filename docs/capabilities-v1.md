@@ -115,7 +115,7 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 | `llm.tool.register` | 向 AstrBot Agent 注册当前插件提供的 Tool |
 | `skill.provide` | 允许 Host 读取插件随附的 [Skill 目录](./protocol-v1.md#插件资源)，供 Agent 使用 |
 | `llm.observe` | 只读观察模型请求、流式输出、完整响应、Agent 和 Tool 调用 |
-| `llm.modify` | 读取并修改 LLM request、response、Tool call 或 Tool result |
+| `llm.modify` | 修改模型请求、模型响应或工具返回结果 |
 
 `llm.generate` 返回 SDK DTO。`ctx.llm.generate()` 用 `chat_provider_id` 指定聊天 Provider。
 
@@ -123,7 +123,7 @@ Capability 是用户授权和 Host 鉴权的单位，不与 Python 方法一一�
 
 注册 hook 需要对应域的 `.observe`。应用 hook 的修改或 Decision 需要对应域的 `.modify`；`.modify` 隐含对应域的 `.observe`。
 
-可写 hook 使用 Runner 本地 DTO，SDK 把记录到的写操作转换为类型化修改请求，由 Host 校验授权后应用。`hooks.llm_chunk()` 收到的 `ChatChunk` 始终只读，即使插件拥有 `llm.modify` 也无法改写流式输出。
+可写 hook 使用 Runner 本地 DTO，SDK 把记录到的写操作转换为类型化修改请求，由 Host 校验授权后应用。`hooks.llm_chunk()` 的 `ChatChunk` 和 `hooks.before_tool_call()` 的 `ToolCall` 始终只读，即使插件拥有 `llm.modify` 也无法改写流式输出或待执行的工具参数。
 
 ### AstrBot 数据
 
@@ -568,8 +568,8 @@ class PluginRegistryService:
 | `on.command` | 默认可用 |
 | `on.message`、regex、消息类型 handler | `message.receive` |
 | `on.tool` | `llm.tool.register` |
-| `hooks.llm_request/llm_response/before_tool_call/after_tool_call` | `llm.observe`；修改需 `llm.modify` |
-| `hooks.llm_chunk` | `llm.observe` |
+| `hooks.llm_request/llm_response/after_tool_call` | 注册需 `llm.observe`，修改需 `llm.modify` |
+| `hooks.llm_chunk/before_tool_call` | `llm.observe`（只读） |
 | `hooks.agent_start/agent_end/waiting_llm_request/plugin_error` | `llm.observe` |
 | `hooks.before_message_send` | `message.observe`；修改需 `message.modify` |
 | `hooks.after_message_send` | `message.observe` |

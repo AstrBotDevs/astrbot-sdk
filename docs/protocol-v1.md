@@ -154,6 +154,10 @@ Runner 用 `llm.observe` 按需读取此请求，两个操作均需传入 `reque
 Hook 正常结束后，Runner 通过 `writes` 按顺序返回 `llm.modify` 操作。
 `set_provider` 带 `provider_id` 和 `model`，其余操作 `set_model`、`set_prompt`、`append_user_content`、`append_context` 均带 `value`。追加内容和消息分别使用协议中的内容段和 `Message` 编码。
 
+### 工具调用前 Hook
+
+Host 向 `hook.tool_call` 发送 `name`、`description` 和 `args` 的只读快照。Runner 返回空的 `writes` 列表。Host 丢弃该阶段的所有工具参数写操作，包括已授予 `llm.modify` 的 Runner 发来的操作。
+
 ### LLM 流式输出 Hook
 
 Runner 在 `hook.llm_chunk` 的注册信息中发送 `details.batching`，直接调用 `llm.generate / generate_stream` 时发送 `input.batching`。两个字段均可取 `light`、`moderate`（默认）或 `heavy`。Host 按[所选档位](./plugin-api-v1.md#观察模型流式输出)合并相邻增量，Runner 收到后直接交付，不再等待。流控窗口保持不变。

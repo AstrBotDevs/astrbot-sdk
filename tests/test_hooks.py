@@ -88,6 +88,22 @@ async def test_request_close_cancels_background_history_read_and_keeps_edits():
     assert request._write_ops() == [{"op": "set_prompt", "value": "updated"}]
 
 
+def test_before_tool_call_is_read_only_including_nested_arguments() -> None:
+    call = build_stage_dto(
+        "tool_call",
+        {"name": "search", "description": "Search", "args": {"filters": [{"id": 1}]}},
+    )
+    assert call.name == "search" and call.args["filters"][0]["id"] == 1
+    with pytest.raises(AttributeError):
+        call.args = {}
+    with pytest.raises(TypeError):
+        call.args["filters"] = []
+    with pytest.raises(TypeError):
+        call.args["filters"][0] = {}
+    with pytest.raises(TypeError):
+        call.args["filters"][0]["id"] = 2
+
+
 def test_other_dtos_still_record_assignments() -> None:
     response = build_stage_dto("llm_response", {"content": "old"})
     response.content = "new"
